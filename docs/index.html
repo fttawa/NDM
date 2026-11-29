@@ -322,24 +322,24 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
           <span>GitHub</span><b id="stars"></b>
         </a>
-        <a class="nav-dl dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.7/NDM_0.3.7_x64-setup.exe">下载</a>
+        <a class="nav-dl dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.8/NDM_0.3.8_x64-setup.exe">下载</a>
       </div>
     </div>
   </nav>
 
   <header class="hero">
     <div class="wrap">
-      <a class="badge glass" href="#changelog"><b class="ver">v0.3.7</b> 已发布 · 首页下载列表</a>
+      <a class="badge glass" href="#changelog"><b class="ver">v0.3.8</b> 已发布 · 静默启动与按需唤起</a>
       <h1>你的下一代<br />开源<em>高速</em>下载器</h1>
       <p class="lead">多连接加速、视频下载、磁力与 BT 种子，一个下载器就够了。支持 BTv2，接管浏览器下载，免费、开源、无广告。</p>
       <div class="cta">
-        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.7/NDM_0.3.7_x64-setup.exe">
+        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.8/NDM_0.3.8_x64-setup.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
           下载 Windows 版
         </a>
         <a class="btn ghost" href="https://github.com/fttawa/NDM" target="_blank" rel="noopener">查看源码</a>
       </div>
-      <div class="meta" id="dl-meta">v0.3.7 · Windows 10 / 11 · x64 · 5.48 MiB</div>
+      <div class="meta" id="dl-meta">v0.3.8 · Windows 10 / 11 · x64 · 5.54 MiB</div>
 
       <div class="stage" id="stage">
         <div class="card3d" id="card3d">
@@ -357,7 +357,7 @@
       </div>
 
       <div class="stats">
-        <div class="stat glass"><b id="package-size">5.48<small>MiB</small></b><span>安装包大小</span></div>
+        <div class="stat glass"><b id="package-size">5.54<small>MiB</small></b><span>安装包大小</span></div>
         <div class="stat glass"><b>32<small>连接</small></b><span>每个任务最多连接数</span></div>
         <div class="stat glass"><b>+50<small>%</small></b><span>超频最多加开的连接</span></div>
         <div class="stat glass"><b>BTv2</b><span>兼容 BTv1 与混合种子</span></div>
@@ -477,7 +477,7 @@
       <div class="sec-head">
         <small>Browser</small>
         <h2>接管浏览器下载</h2>
-        <p>Chrome / Edge 扩展在「另存为」弹出前拦截下载，连同 Cookie、Referer、User-Agent 一起交给 NDM；NDM 没运行时自动交还浏览器。</p>
+        <p>Chrome / Edge 扩展在「另存为」弹出前拦截下载，连同 Cookie、Referer、User-Agent 一起交给 NDM；主程序未运行时尝试后台启动，失败后交还浏览器。</p>
       </div>
       <div class="ext">
         <div class="steps">
@@ -515,12 +515,16 @@
       </div>
       <div class="log">
         <div class="log-item glass">
-          <div class="v">v0.3.7<span class="latest">最新</span><small>2026-10-31</small></div>
-          <ul><li>首页新增「正在下载」列表：进度、速度与剩余时间一目了然</li><li>首页新增「最近完成」列表：显示大小与完成时间，可直接打开所在文件夹</li><li>点击列表项打开任务详情，「全部」跳转到下载页对应筛选</li></ul>
+          <div class="v">v0.3.8<span class="latest">最新</span><small>2026-11-29</small></div>
+          <ul><li>新增可选开机静默启动，登录 Windows 后在托盘运行</li><li>浏览器下载时按需唤起 NDM，失败或超时后交还浏览器</li><li>并发下载共用一次唤起；右键、视频与 OpenList 转交同样支持</li><li>请更新附带扩展并允许本地应用通信权限；旧扩展 ID 不同时需移除后重新加载</li></ul>
         </div>
         <details class="log-history glass">
           <summary><span class="history-open">查看历史版本</span><span class="history-close">收起历史版本</span></summary>
           <div class="log history-log">
+            <div class="log-item glass">
+              <div class="v">v0.3.7<small>2026-10-31</small></div>
+              <ul><li>首页新增「正在下载」列表：进度、速度与剩余时间一目了然</li><li>首页新增「最近完成」列表：显示大小与完成时间，可直接打开所在文件夹</li><li>点击列表项打开任务详情，「全部」跳转到下载页对应筛选</li></ul>
+            </div>
             <div class="log-item glass">
               <div class="v">v0.3.6<small>2026-10-30</small></div>
               <ul><li>Material 3 风格下的下载确认与批量窗口改用紧凑尺寸，修复网址框被压扁、按钮被撑大</li><li>文件大小始终完整显示，过长的来源域名单行省略</li></ul>
@@ -604,7 +608,7 @@
         </details>
         <details class="glass">
           <summary>升级后浏览器不再拦截下载了？</summary>
-          <p>v0.2.2 起扩展接口需要口令鉴权。从更早版本升级后，请在扩展页对「NDM 下载助手」点「重新加载」，或重启浏览器。</p>
+          <p>v0.3.8 起扩展支持按需唤起主程序，请更新附带扩展并允许新增的本地应用通信权限。旧版已解压扩展的 ID 若不同，请先移除，再从新版安装目录加载，避免重复拦截。v0.2.2 起还需要口令鉴权，从更早版本升级后需重新加载扩展或重启浏览器。</p>
         </details>
         <details class="glass">
           <summary>数据保存在哪里？怎么备份？</summary>
@@ -636,7 +640,7 @@
         <h2>现在就试试 NDM</h2>
         <p>免费、开源、无广告。</p>
         <div class="cta" style="margin-top:0">
-        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.7/NDM_0.3.7_x64-setup.exe">
+        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.8/NDM_0.3.8_x64-setup.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
             下载 Windows 版
           </a>
