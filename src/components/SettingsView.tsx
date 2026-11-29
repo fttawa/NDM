@@ -61,7 +61,14 @@ export function SettingsView() {
   // 选择「自定义」但尚未填写地址时，只在界面上切换，填写后再保存
   const [customPending, setCustomPending] = useState(false);
   const [bridge, setBridge] = useState<BridgeStatus | null>(null);
+  const [startup, setStartup] = useState<boolean | null>(null);
+  const [startupBusy, setStartupBusy] = useState(false);
+  const [startupError, setStartupError] = useState("");
   const showToast = useStore((s) => s.showToast);
+
+  useEffect(() => {
+    api.getStartup().then(setStartup).catch(error => setStartupError(String(error)));
+  }, []);
 
   // 定时刷新接入状态（端口被占用时后端会自动重试）
   useEffect(() => {
@@ -271,6 +278,18 @@ export function SettingsView() {
         </Tile>
 
         <Tile icon={<Power size={18} />} title="行为" className="span-2">
+          <label className="set-row">
+            <span><Power size={14} /> 开机静默启动</span>
+            <Switch label="开机静默启动" checked={startup ?? false} disabled={startup === null || startupBusy} onChange={async enabled => {
+              setStartupBusy(true);
+              setStartupError("");
+              try { setStartup(await api.setStartup(enabled)); }
+              catch (error) { setStartupError(String(error)); }
+              finally { setStartupBusy(false); }
+            }} />
+          </label>
+          {startupError && <p className="small warn" role="alert">{startupError}</p>}
+          <p className="muted small">登录 Windows 后在托盘中运行，不弹出主窗口；此选项仅作用于当前电脑。</p>
           <div className="toggle-list">
             <label className="set-row">
               <span>

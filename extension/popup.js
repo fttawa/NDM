@@ -26,7 +26,8 @@ async function refreshStatus() {
   const r = await chrome.runtime.sendMessage({ type: "ping" });
   const el = $("status");
   el.className = `status ${r ? "ok" : "off"}`;
-  el.textContent = r ? `已连接 NDM ${r.version}` : "未检测到 NDM，下载将由浏览器处理";
+  const cfg = await chrome.storage.sync.get(DEFAULTS);
+  el.textContent = r ? `已连接 NDM ${r.version}` : cfg.launchOnDownload ? "NDM 未运行，下载时将尝试启动" : "NDM 未运行，下载将由浏览器处理";
 }
 
 // OpenList：当前标签页是 OpenList 站点时显示批量下载入口

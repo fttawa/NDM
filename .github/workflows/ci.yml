@@ -77,7 +77,7 @@ jobs:
       - name: Extension tests
         run: |
           node extension/rules.test.mjs
-          node --test extension/media.test.mjs extension/sniffer.test.mjs
+          node --test extension/media.test.mjs extension/sniffer.test.mjs extension/connection.test.mjs extension/background.test.mjs
 
       - name: Rust tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml

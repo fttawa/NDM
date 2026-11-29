@@ -49,7 +49,8 @@
       <textarea id="excludeSites" rows="2" placeholder="example.com"></textarea>
     </div>
 
-    <p class="hint">右键链接或图片/视频可选择「使用 NDM 下载」。NDM 未运行时自动交还浏览器下载。</p>
+    <label class="row"><span>下载时尝试启动 NDM</span><input type="checkbox" id="launchOnDownload" class="switch" /></label>
+    <p class="hint">右键链接或图片/视频可选择「使用 NDM 下载」。NDM 未运行时先尝试后台启动，失败后交还浏览器下载。升级后请重新加载扩展并允许原生消息权限。</p>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

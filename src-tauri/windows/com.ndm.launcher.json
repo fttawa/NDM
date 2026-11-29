@@ -1,0 +1,9 @@
+{
+  "name": "com.ndm.launcher",
+  "description": "Start NDM in the background",
+  "path": "ndm.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://poafjagbgkfejcpciemakblkdagcfdch/"
+  ]
+}

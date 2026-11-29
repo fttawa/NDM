@@ -3,6 +3,8 @@
 export const DEFAULTS = {
   /** 是否拦截浏览器下载 */
   enabled: true,
+  /** 有下载请求时，通过原生消息通道尝试唤起主程序 */
+  launchOnDownload: true,
   videoSniff: true,
   /** 小于该大小（KB）的文件交给浏览器，0 表示不限 */
   minSizeKB: 0,

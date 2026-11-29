@@ -3,6 +3,7 @@
 import { crawlOpenList, detectOpenList } from "./openlist.js";
 import { DEFAULTS, shouldIntercept } from "./rules.js";
 import { setupSniffer } from "./sniffer.js";
+import { createConnection } from "./connection.js";
 
 /** NDM 接入地址；端口可通过 chrome.storage.local 的 ndmPort 修改（开发测试用），默认 16800 */
 async function ndmBase() {
@@ -25,6 +26,12 @@ async function ping(timeout = 800) {
   }
 }
 
+const ensureConnection = createConnection({
+  ping,
+  launch: () => chrome.runtime.sendNativeMessage("com.ndm.launcher", { type: "launch" }),
+  enabled: async () => (await getConfig()).launchOnDownload,
+});
+
 async function cookiesFor(url) {
   try {
     const list = await chrome.cookies.getAll({ url });
@@ -35,7 +42,7 @@ async function cookiesFor(url) {
 }
 
 async function sendToNdm({ url, referrer, filename, fileSize, hls = false }) {
-  const alive = await ping();
+  const alive = await ensureConnection();
   if (!alive?.token) throw new Error("NDM 未授权");
   const body = {
     url,
@@ -87,8 +94,8 @@ async function handleDownload(item, suggest) {
     const verdict = shouldIntercept(item, await getConfig(), chrome.runtime.id);
     if (!verdict.ok) return letBrowserHandle();
 
-    // NDM 未运行时交给浏览器，不影响正常下载
-    const alive = await ping();
+    // 先尝试静默启动主程序，失败后放行原来的浏览器下载。
+    const alive = await ensureConnection();
     await setBadge(!!alive);
     if (!alive) return letBrowserHandle();
 
@@ -136,7 +143,7 @@ async function detectInTab(tabId) {
 
 /** 爬取当前文件夹并交给 NDM 的批量下载卡片 */
 async function downloadOpenList(tab, recursive) {
-  if (!(await ping())) return { error: "未检测到 NDM，请先启动 NDM" };
+  if (!(await ensureConnection())) return { error: "无法启动 NDM，请先启动主程序，或重新安装最新版 NDM 和扩展" };
   let res;
   try {
     res = await runInPage(tab.id, crawlOpenList, [recursive]);
@@ -182,7 +189,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
   const url = info.linkUrl || info.srcUrl;
   if (!url || !/^https?:\/\//i.test(url)) return;
-  const alive = await ping();
+  const alive = await ensureConnection();
   await setBadge(!!alive);
   if (!alive) {
     // NDM 未运行：退回浏览器下载
@@ -194,6 +201,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await sendToNdm({ url, referrer: info.pageUrl });
   } catch (e) {
     console.warn("NDM: 转交失败", e);
+    bypass.add(url);
+    chrome.downloads.download({ url });
   }
 });
 

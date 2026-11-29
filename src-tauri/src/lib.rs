@@ -11,6 +11,7 @@ mod manager;
 mod model;
 mod power;
 mod schedule;
+mod startup;
 mod storage;
 mod torrent;
 mod updater;
@@ -78,11 +79,17 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if startup::native_invocation() {
+        return;
+    }
+    let background = std::env::args().any(|arg| arg == "--background");
     let mut builder = tauri::Builder::default();
     // 指定独立数据目录（测试实例）时不做单实例限制
     if std::env::var_os("NDM_DATA_DIR").is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app)
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|arg| arg == "--background") {
+                show_main(app);
+            }
         }));
     }
     let app = builder
@@ -91,7 +98,10 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
+            if let Err(error) = startup::register_host() {
+                eprintln!("Cannot register browser launcher: {error}");
+            }
             let mgr = Manager::new(app.handle().clone())?;
             app.manage(mgr.clone());
             let bridge = Arc::new(bridge::Bridge::default());
@@ -107,6 +117,9 @@ pub fn run() {
             app.manage(updates.clone());
             updates.start(app.handle().clone(), mgr.clone());
             build_tray(app)?;
+            if !background {
+                show_main(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -136,6 +149,8 @@ pub fn run() {
             commands::bt_defaults,
             commands::bt_metadata,
             commands::get_settings,
+            startup::get_startup,
+            startup::set_startup,
             commands::set_settings,
             commands::add_tasks,
             commands::inspect_hls,

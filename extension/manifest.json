@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NDM 下载助手",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "拦截浏览器下载交给 NDM 多线程加速下载；支持 OpenList 当前文件夹批量下载",
   "permissions": [
     "downloads",
@@ -10,7 +10,8 @@
     "storage",
     "alarms",
     "scripting",
-    "webRequest"
+    "webRequest",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -31,5 +32,6 @@
     "32": "icons/icon32.png",
     "64": "icons/icon64.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9+KEmcd3zYvn80q7uD2/zfpVPHLsMRfDawAeaiRyKI8Ca8S+mmvw1HDZiV7Vp6ctLRnkkl3vO2Ysa4NIyVedbUPw6nSjuvXikf/lVwLAEr7gsYITYTSnFd2vmR5/7e6yPsicjB4apy12+tUJIBdC06+rjgZ9W/MRgvEOAJOA+i/fdRWdQXPxgU8dqloXCW5rOAgL+zhvQDdx2jFP24sS6f/o44B7w32zU4SbvXhe+SLzYHrbNSafooeiXkgCBNPg3rNHFajJtNKEg/0C/tbofLO6rUTvCv1zVtHK6WfUYuXqm8LOWSJnDk5hQSpcVf1WZy0WrUVY13tkuplAWAAjmQIDAQAB"
 }

@@ -214,6 +214,8 @@ const tauriBackend: Backend = {
 const backend: Backend = isTauri ? tauriBackend : createMock();
 
 export const api = {
+  getStartup: () => backend.call<boolean>("get_startup"),
+  setStartup: (enabled: boolean) => backend.call<boolean>("set_startup", { enabled }),
   setTaskSchedule: (id: string, at: number | null) => backend.call<void>("set_task_schedule", { id, at }),
   completionStatus: () => backend.call<CompletionStatus>("completion_status"),
   armCompletion: (action: PowerAction | null) => backend.call<void>("arm_completion", { action }),
@@ -349,6 +351,7 @@ export async function windowAction(action: "minimize" | "maximize" | "close") {
 // ---------------- 浏览器预览用的 mock ----------------
 
 function createMock(): Backend {
+  let startup = false;
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
   // 仅浏览器预览：便于在控制台模拟后端事件（如浏览器扩展拦截）
@@ -519,6 +522,8 @@ function createMock(): Backend {
             trackers: settings.bt.trackers.map(url => ({url, state: "working", message: ""})),
           } as never;
         }
+        case "get_startup": return startup as never;
+        case "set_startup": startup = !!args.enabled; return startup as never;
         case "set_settings":
           settings = a.settings;
           emit("ndm://settings", settings);

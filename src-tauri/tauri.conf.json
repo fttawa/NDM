@@ -19,6 +19,7 @@
         "minWidth": 920,
         "minHeight": 620,
         "center": true,
+        "visible": false,
         "decorations": false,
         "transparent": true,
         "shadow": true
@@ -43,10 +44,12 @@
       "icons/icon.ico"
     ],
     "resources": {
+      "windows/com.ndm.launcher.json": "ndm-native-host.json",
       "../extension/": "extension/",
       "licenses/": "licenses/",
       "bt-helper/native/": "bt-helper/"
-    }
+    },
+    "windows": { "nsis": { "installerHooks": "windows/hooks.nsh" } }
   },
   "plugins": {
     "updater": {
