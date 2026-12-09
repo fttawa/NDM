@@ -21,7 +21,10 @@ pub const FALLBACK_PORTS: [u16; 4] = [PORT, 26800, 36800, 46800];
 
 /// 候选端口；NDM_BRIDGE_PORT 可覆盖为单一端口（开发测试实例使用，避免与正在运行的 NDM 冲突）
 fn candidate_ports() -> Vec<u16> {
-    match std::env::var("NDM_BRIDGE_PORT").ok().and_then(|p| p.parse().ok()) {
+    match std::env::var("NDM_BRIDGE_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
         Some(p) => vec![p],
         None => FALLBACK_PORTS.to_vec(),
     }
@@ -30,7 +33,9 @@ fn candidate_ports() -> Vec<u16> {
 /// 端口被系统保留或禁止访问（Windows 10013 / WSAEACCES）
 fn is_reserved(e: &(dyn std::error::Error + 'static)) -> bool {
     e.downcast_ref::<std::io::Error>()
-        .map(|io| io.kind() == std::io::ErrorKind::PermissionDenied || io.raw_os_error() == Some(10013))
+        .map(|io| {
+            io.kind() == std::io::ErrorKind::PermissionDenied || io.raw_os_error() == Some(10013)
+        })
         .unwrap_or(false)
 }
 const MAX_BODY: u64 = 1024 * 1024;
