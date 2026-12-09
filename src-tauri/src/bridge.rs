@@ -1,4 +1,4 @@
-//! 浏览器扩展桥接：本地 HTTP 服务（127.0.0.1:16800），接收扩展转交的下载
+//! 浏览器扩展桥接：本地 HTTP 服务（127.0.0.1:16800，被系统保留时改用备用端口），接收扩展转交的下载
 //!
 //! 安全：只接受来自浏览器扩展（Origin 为扩展协议）的请求，
 //! 写入接口还需要启动期随机 token，普通网页无法向 NDM 添加任务。
@@ -15,12 +15,23 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 pub const PORT: u16 = 16800;
 
-/// 监听端口；NDM_BRIDGE_PORT 可覆盖（开发测试实例使用，避免与正在运行的 NDM 冲突）
-fn port() -> u16 {
-    std::env::var("NDM_BRIDGE_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(PORT)
+/// 备用端口：主端口被 Windows 保留（WinNAT/Hyper-V 按 100 个一段划走）时依次尝试。
+/// 彼此相隔较远以免落进同一保留段；浏览器扩展按同样顺序探测，两边需保持一致。
+pub const FALLBACK_PORTS: [u16; 4] = [PORT, 26800, 36800, 46800];
+
+/// 候选端口；NDM_BRIDGE_PORT 可覆盖为单一端口（开发测试实例使用，避免与正在运行的 NDM 冲突）
+fn candidate_ports() -> Vec<u16> {
+    match std::env::var("NDM_BRIDGE_PORT").ok().and_then(|p| p.parse().ok()) {
+        Some(p) => vec![p],
+        None => FALLBACK_PORTS.to_vec(),
+    }
+}
+
+/// 端口被系统保留或禁止访问（Windows 10013 / WSAEACCES）
+fn is_reserved(e: &(dyn std::error::Error + 'static)) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .map(|io| io.kind() == std::io::ErrorKind::PermissionDenied || io.raw_os_error() == Some(10013))
+        .unwrap_or(false)
 }
 const MAX_BODY: u64 = 1024 * 1024;
 
@@ -30,6 +41,8 @@ const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 pub struct Bridge {
     server: Mutex<Option<Arc<Server>>>,
     error: Mutex<Option<String>>,
+    /// 当前（或最近尝试）的监听端口
+    port: std::sync::atomic::AtomicU16,
     /// 是否应当运行（关闭浏览器集成时为 false，重试线程据此退出）
     wanted: AtomicBool,
     /// 是否有监听/重试线程在运行，避免重复启动
@@ -42,6 +55,7 @@ impl Default for Bridge {
         Self {
             server: Mutex::new(None),
             error: Mutex::new(None),
+            port: std::sync::atomic::AtomicU16::new(PORT),
             wanted: AtomicBool::new(false),
             running: AtomicBool::new(false),
             token: uuid::Uuid::new_v4().to_string(),
@@ -134,8 +148,12 @@ impl Bridge {
         std::thread::Builder::new()
             .name("ndm-bridge".into())
             .spawn(move || {
+                let ports = candidate_ports();
+                let mut idx = 0;
                 while me.wanted.load(Ordering::Acquire) {
-                    match Server::http(("127.0.0.1", port())) {
+                    let port = ports[idx];
+                    me.port.store(port, Ordering::Release);
+                    match Server::http(("127.0.0.1", port)) {
                         Ok(server) => {
                             let server = Arc::new(server);
                             *me.server.lock() = Some(server.clone());
@@ -146,9 +164,18 @@ impl Bridge {
                                 handle(&mgr, req);
                             }
                         }
+                        Err(e) if is_reserved(e.as_ref()) && idx + 1 < ports.len() => {
+                            // 被系统保留：立即换下一个备用端口
+                            idx += 1;
+                        }
                         Err(e) => {
-                            *me.error.lock() =
-                                Some(format!("端口 {} 被占用，正在重试…（{e}）", port()));
+                            let msg = if is_reserved(e.as_ref()) {
+                                idx = 0;
+                                format!("端口 {} 等均被系统保留（可能是 Hyper-V / WSL 的 WinNAT），正在重试…", ports.iter().map(u16::to_string).collect::<Vec<_>>().join("、"))
+                            } else {
+                                format!("端口 {port} 被其他程序占用，正在重试…（{e}）")
+                            };
+                            *me.error.lock() = Some(msg);
                             std::thread::sleep(RETRY_INTERVAL);
                         }
                     }
@@ -169,7 +196,7 @@ impl Bridge {
     pub fn status(&self) -> BridgeStatus {
         BridgeStatus {
             running: self.server.lock().is_some(),
-            port: port(),
+            port: self.port.load(Ordering::Acquire),
             error: self.error.lock().clone(),
         }
     }

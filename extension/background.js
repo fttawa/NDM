@@ -1,14 +1,26 @@
-// NDM 下载助手：拦截浏览器下载并转交给 NDM（127.0.0.1:16800）
+// NDM 下载助手：拦截浏览器下载并转交给 NDM（127.0.0.1:16800，被系统保留时 NDM 会改用备用端口）
 
 import { crawlOpenList, detectOpenList } from "./openlist.js";
 import { DEFAULTS, shouldIntercept } from "./rules.js";
 import { setupSniffer } from "./sniffer.js";
 import { createConnection } from "./connection.js";
 
-/** NDM 接入地址；端口可通过 chrome.storage.local 的 ndmPort 修改（开发测试用），默认 16800 */
+/** 与 NDM 端 bridge::FALLBACK_PORTS 保持一致：主端口被 Windows 保留时 NDM 依次改用后面的端口 */
+const NDM_PORTS = [16800, 26800, 36800, 46800];
+/** 最近一次连通的端口，优先探测 */
+let lastPort = null;
+
+/** 待探测端口；chrome.storage.local 的 ndmPort 可指定单一端口（开发测试用） */
+async function candidatePorts() {
+  const { ndmPort } = await chrome.storage.local.get({ ndmPort: null });
+  if (ndmPort) return [ndmPort];
+  if (lastPort === null) ({ ndmLastPort: lastPort = null } = await chrome.storage.local.get({ ndmLastPort: null }));
+  return lastPort ? [lastPort, ...NDM_PORTS.filter(p => p !== lastPort)] : NDM_PORTS;
+}
+
+/** NDM 接入地址：使用最近连通的端口（尚未连通时用首个候选） */
 async function ndmBase() {
-  const { ndmPort } = await chrome.storage.local.get({ ndmPort: 16800 });
-  return `http://127.0.0.1:${ndmPort}`;
+  return `http://127.0.0.1:${(await candidatePorts())[0]}`;
 }
 /** 交还给浏览器的 URL（转交失败后重新下载时不再拦截） */
 const bypass = new Set();
@@ -18,12 +30,21 @@ async function getConfig() {
 }
 
 async function ping(timeout = 800) {
-  try {
-    const r = await fetch(`${await ndmBase()}/ping`, { signal: AbortSignal.timeout(timeout) });
-    return r.ok ? await r.json() : null;
-  } catch {
-    return null;
+  for (const port of await candidatePorts()) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/ping`, { signal: AbortSignal.timeout(timeout) });
+      const body = r.ok ? await r.json() : null;
+      if (!body?.token) continue;
+      if (port !== lastPort) {
+        lastPort = port;
+        Promise.resolve().then(() => chrome.storage.local.set({ ndmLastPort: port })).catch(() => {});
+      }
+      return body;
+    } catch {
+      // 该端口无响应，试下一个
+    }
   }
+  return null;
 }
 
 const ensureConnection = createConnection({
