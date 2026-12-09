@@ -1184,8 +1184,21 @@ button {
 }
 .toggle-list {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px 28px;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+.set-row > span svg {
+  flex: none;
+}
+.toggle-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* 说明文字与标签文字左对齐（图标 14px + 间距 8px） */
+.toggle-hint {
+  padding-left: 22px;
+  padding-right: 56px;
 }
 .big-value {
   font-size: 32px;

@@ -277,20 +277,22 @@ export function SettingsView() {
           </p>
         </Tile>
 
-        <Tile icon={<Power size={18} />} title="行为" className="span-2">
-          <label className="set-row">
-            <span><Power size={14} /> 开机静默启动</span>
-            <Switch label="开机静默启动" checked={startup ?? false} disabled={startup === null || startupBusy} onChange={async enabled => {
-              setStartupBusy(true);
-              setStartupError("");
-              try { setStartup(await api.setStartup(enabled)); }
-              catch (error) { setStartupError(String(error)); }
-              finally { setStartupBusy(false); }
-            }} />
-          </label>
-          {startupError && <p className="small warn" role="alert">{startupError}</p>}
-          <p className="muted small">登录 Windows 后在托盘中运行，不弹出主窗口；此选项仅作用于当前电脑。</p>
+        <Tile icon={<Power size={18} />} title="行为" desc="启动、托盘、通知与剪贴板" className="span-2">
           <div className="toggle-list">
+            <div className="toggle-item">
+              <label className="set-row">
+                <span><Power size={14} /> 开机静默启动</span>
+                <Switch label="开机静默启动" checked={startup ?? false} disabled={startup === null || startupBusy} onChange={async enabled => {
+                  setStartupBusy(true);
+                  setStartupError("");
+                  try { setStartup(await api.setStartup(enabled)); }
+                  catch (error) { setStartupError(String(error)); }
+                  finally { setStartupBusy(false); }
+                }} />
+              </label>
+              <p className="muted small toggle-hint">登录 Windows 后在托盘中运行，不弹出主窗口；仅作用于当前电脑。</p>
+              {startupError && <p className="small warn toggle-hint" role="alert">{startupError}</p>}
+            </div>
             <label className="set-row">
               <span>
                 <Power size={14} /> 关闭窗口时最小化到托盘
