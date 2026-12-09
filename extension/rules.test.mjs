@@ -21,4 +21,7 @@ assert.ok(!shouldIntercept(item(), cfg({ excludeSites: "example.com" })).ok, "�
 assert.ok(shouldIntercept(item(), cfg({ types: "exe, .zip" })).ok, "类型匹配");
 assert.ok(!shouldIntercept(item({ filename: "a.pdf", url: "https://x.com/a.pdf" }), cfg({ types: "zip exe" })).ok, "类型不匹配");
 assert.ok(shouldIntercept(item({ filename: "", url: "https://x.com/d/setup.EXE?x=1" }), cfg({ types: "exe" })).ok, "从 URL 取扩展名");
+assert.ok(!shouldIntercept(item({ filename: "a.JPG", url: "https://x.com/a.jpg" }), cfg({ excludeTypes: "png .jpg" })).ok, "排除类型");
+assert.ok(shouldIntercept(item(), cfg({ excludeTypes: "jpg png" })).ok, "非排除类型照常拦截");
+assert.ok(!shouldIntercept(item(), cfg({ types: "zip", excludeTypes: "zip" })).ok, "排除优先");
 console.log("rules: 全部通过");

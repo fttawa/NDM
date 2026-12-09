@@ -10,6 +10,8 @@ export const DEFAULTS = {
   minSizeKB: 0,
   /** 只拦截这些扩展名（逗号/空格分隔），留空表示全部 */
   types: "",
+  /** 不拦截这些扩展名（逗号/空格分隔），优先于 types */
+  excludeTypes: "",
   /** 不拦截的网站（逗号/空格/换行分隔），匹配域名及其子域名 */
   excludeSites: "",
 };
@@ -56,10 +58,9 @@ export function shouldIntercept(item, cfg, selfId) {
   }
   if (splitList(cfg.excludeSites).some((s) => hostMatches(host, s))) return { ok: false, reason: "网站在排除列表" };
 
+  const ext = extOf(item.filename) || extOf(new URL(url).pathname);
+  if (ext && splitList(cfg.excludeTypes).includes(ext)) return { ok: false, reason: "文件类型在排除列表" };
   const types = splitList(cfg.types);
-  if (types.length) {
-    const ext = extOf(item.filename) || extOf(new URL(url).pathname);
-    if (!types.includes(ext)) return { ok: false, reason: "文件类型不在列表" };
-  }
+  if (types.length && !types.includes(ext)) return { ok: false, reason: "文件类型不在列表" };
   return { ok: true, reason: "" };
 }
