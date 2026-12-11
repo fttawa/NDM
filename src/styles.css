@@ -1274,6 +1274,11 @@ button {
 .update-notes summary { cursor: pointer; font-size: 13px; }
 .update-notice { position: fixed; bottom: 20px; right: 20px; z-index: 90; display: flex; gap: 12px; align-items: center; max-width: 420px; padding: 14px 18px; border-radius: 12px; background: var(--tint-solid); font-size: 13px; }
 .update-notice p { margin: 5px 0 0; }
+.telemetry-notice { align-items: flex-start; max-width: 360px; }
+.telemetry-notice > svg { flex: none; margin-top: 2px; }
+.notice-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+/* 更新进度提示与询问同时出现时，更新进度在上层 */
+.telemetry-notice { z-index: 89; }
 .about-logo img {
   width: 56px;
   height: 56px;

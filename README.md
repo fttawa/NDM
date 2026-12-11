@@ -70,6 +70,10 @@ NDM 是一个基于 Tauri 2 + Rust 的多线程下载管理器，目标是成为
 
 > NDM 通过 `127.0.0.1:16800` 接收扩展请求，只接受来自浏览器扩展或本机程序的请求，普通网页无法添加任务。
 
+## 📊 用户数统计
+
+默认关闭，同意后才会上报：每天最多发送一次本机标识（MachineGuid）的加盐哈希，仅用于统计用户数，可随时在「设置 → 行为」中关闭。客户端与服务端全部开源，详见 [`telemetry/`](telemetry/README.md)。
+
 ## 🛠️ 开发
 
 需要 Node.js / pnpm、Rust、Visual Studio C++ Build Tools / Windows SDK，以及 CMake、Ninja、Perl 和 NASM。Perl / NASM 仅用于编译静态 OpenSSL。`tauri dev` 和 `tauri build` 会自动下载并校验固定版本的原生依赖，首次构建较慢，后续复用 `.native-build/` 缓存。整个构建与运行流程不使用 Python。

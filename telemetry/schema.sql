@@ -1,0 +1,16 @@
+-- 日期均为 UTC 天数（Unix 毫秒 / 86400000）
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  first_day INTEGER NOT NULL,
+  last_day INTEGER NOT NULL,
+  days INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS users_last_day ON users(last_day);
+-- 每日汇总，只含人数
+CREATE TABLE IF NOT EXISTS daily (
+  day INTEGER PRIMARY KEY,
+  dau INTEGER NOT NULL,
+  wau INTEGER NOT NULL,
+  mau INTEGER NOT NULL,
+  total INTEGER NOT NULL
+);

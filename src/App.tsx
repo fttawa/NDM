@@ -8,6 +8,7 @@ import { TasksView } from "./components/TasksView";
 import { BtSettingsView, SettingsShell } from "./components/BtSettingsView";
 import { BtDetailView } from "./components/BtDetailView";
 import { UpdateNotice } from "./components/UpdateNotice";
+import { TelemetryNotice } from "./components/TelemetryNotice";
 import { CompletionNotice, ScheduleView } from "./components/ScheduleView";
 import { api, isTauri, readClipboard, type Settings } from "./lib/api";
 import { extractUrls } from "./lib/format";
@@ -115,6 +116,7 @@ export default function App() {
         </div>
       </main>
       <TaskDrawer />
+      <TelemetryNotice />
       <UpdateNotice />
       <CompletionNotice />
       <AddTaskModal />

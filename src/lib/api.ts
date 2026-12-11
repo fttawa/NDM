@@ -213,7 +213,17 @@ const tauriBackend: Backend = {
 
 const backend: Backend = isTauri ? tauriBackend : createMock();
 
+/** 匿名用户数统计；available 为 false 表示统计服务尚未上线 */
+export interface TelemetryStatus {
+  available: boolean;
+  asked: boolean;
+  consent: boolean;
+}
+
 export const api = {
+  telemetryStatus: () => backend.call<TelemetryStatus>("telemetry_status"),
+  telemetryAsked: () => backend.call<void>("telemetry_asked"),
+  setTelemetry: (enabled: boolean) => backend.call<TelemetryStatus>("set_telemetry", { enabled }),
   getStartup: () => backend.call<boolean>("get_startup"),
   setStartup: (enabled: boolean) => backend.call<boolean>("set_startup", { enabled }),
   setTaskSchedule: (id: string, at: number | null) => backend.call<void>("set_task_schedule", { id, at }),
@@ -352,6 +362,7 @@ export async function windowAction(action: "minimize" | "maximize" | "close") {
 
 function createMock(): Backend {
   let startup = false;
+  let telemetry: TelemetryStatus = { available: true, asked: false, consent: false };
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
   // 仅浏览器预览：便于在控制台模拟后端事件（如浏览器扩展拦截）
@@ -522,6 +533,9 @@ function createMock(): Backend {
             trackers: settings.bt.trackers.map(url => ({url, state: "working", message: ""})),
           } as never;
         }
+        case "telemetry_status": return { ...telemetry } as never;
+        case "telemetry_asked": telemetry.asked = true; return undefined as never;
+        case "set_telemetry": telemetry = { ...telemetry, asked: true, consent: !!args.enabled }; return { ...telemetry } as never;
         case "get_startup": return startup as never;
         case "set_startup": startup = !!args.enabled; return startup as never;
         case "set_settings":

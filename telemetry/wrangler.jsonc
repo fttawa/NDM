@@ -1,0 +1,17 @@
+{
+  "name": "ndm-telemetry",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // 不记录请求日志（日志中会含 IP）
+  "observability": { "enabled": false },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "ndm-stats.neko.xn--fiqs8s", "custom_domain": true }],
+  "triggers": { "crons": ["5 0 * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ndm-telemetry", "database_id": "df4d0bca-c300-4203-a6cc-ab9cea91dd6a" }
+  ],
+  "ratelimits": [
+    { "name": "LIMITER", "namespace_id": "168001", "simple": { "limit": 5, "period": 60 } }
+  ]
+}

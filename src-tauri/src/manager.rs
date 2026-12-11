@@ -19,6 +19,7 @@ const SPEED_WINDOW: Duration = Duration::from_secs(3);
 
 pub struct Manager {
     pub app: AppHandle,
+    pub data_dir: PathBuf,
     tasks: Mutex<Vec<Task>>,
     active: Mutex<HashMap<String, Arc<ActiveRt>>>,
     persist_lock: Mutex<()>,
@@ -162,6 +163,7 @@ impl Manager {
             active: Mutex::new(HashMap::new()),
             persist_lock: Mutex::new(()),
             app,
+            data_dir,
             storage,
             pending_import: Mutex::new(None),
             torrent_engine: Default::default(),

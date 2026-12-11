@@ -1,4 +1,4 @@
-import { Bell, Clipboard, Copy, FolderOpen, Gauge, Globe, Layers, Network, Palette, Plug, Power, RefreshCw, Zap } from "lucide-react";
+import { Bell, Clipboard, Copy, FolderOpen, Gauge, Globe, Layers, Network, Palette, Plug, Power, RefreshCw, Users, Zap } from "lucide-react";
 
 const GITHUB_URL = "https://github.com/fttawa/NDM";
 
@@ -11,7 +11,7 @@ function GithubMark({ size = 14 }: { size?: number }) {
   );
 }
 import { useEffect, useState } from "react";
-import { api, pickDirectory, pickExportPath, pickImportPath, writeClipboard, type ImportPreview, type BridgeStatus, type Settings } from "../lib/api";
+import { api, pickDirectory, pickExportPath, pickImportPath, writeClipboard, type ImportPreview, type BridgeStatus, type Settings, type TelemetryStatus } from "../lib/api";
 import { useStore } from "../store";
 import { Segmented, Slider, Switch } from "./ui";
 import { Modal } from "./Modals";
@@ -62,11 +62,13 @@ export function SettingsView() {
   const [customPending, setCustomPending] = useState(false);
   const [bridge, setBridge] = useState<BridgeStatus | null>(null);
   const [startup, setStartup] = useState<boolean | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null);
   const [startupBusy, setStartupBusy] = useState(false);
   const [startupError, setStartupError] = useState("");
   const showToast = useStore((s) => s.showToast);
 
   useEffect(() => {
+    api.telemetryStatus().then(setTelemetry).catch(() => {});
     api.getStartup().then(setStartup).catch(error => setStartupError(String(error)));
   }, []);
 
@@ -317,6 +319,16 @@ export function SettingsView() {
               </span>
               <Switch checked={settings.resumeOnStart} onChange={(v) => set("resumeOnStart", v)} />
             </label>
+            {telemetry?.available && <div className="toggle-item">
+              <label className="set-row">
+                <span><Users size={14} /> 参与用户数统计</span>
+                <Switch label="参与用户数统计" checked={telemetry.consent} onChange={async enabled => {
+                  try { setTelemetry(await api.setTelemetry(enabled)); }
+                  catch (error) { showToast(String(error)); }
+                }} />
+              </label>
+              <p className="muted small toggle-hint">每天最多发送一次本机标识的加盐哈希，仅用于统计人数，不含下载内容。</p>
+            </div>}
           </div>
         </Tile>
 

@@ -13,6 +13,7 @@ mod power;
 mod schedule;
 mod startup;
 mod storage;
+mod telemetry;
 mod torrent;
 mod updater;
 mod user_agent;
@@ -116,6 +117,9 @@ pub fn run() {
             let updates = Arc::new(updater::Updates::default());
             app.manage(updates.clone());
             updates.start(app.handle().clone(), mgr.clone());
+            let telemetry = Arc::new(telemetry::Telemetry::new(mgr.data_dir.clone()));
+            app.manage(telemetry.clone());
+            telemetry.start(mgr.clone());
             build_tray(app)?;
             if !background {
                 show_main(app.handle());
@@ -151,6 +155,9 @@ pub fn run() {
             commands::get_settings,
             startup::get_startup,
             startup::set_startup,
+            telemetry::telemetry_status,
+            telemetry::telemetry_asked,
+            telemetry::set_telemetry,
             commands::set_settings,
             commands::add_tasks,
             commands::inspect_hls,
