@@ -1,0 +1,28 @@
+name: 功能建议
+description: 希望新增或改进的功能
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: 提交前请先搜索是否已有相同的建议。每个 issue 只写一项建议，便于跟进。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 在什么情况下需要它，现在的 NDM 哪里不方便？
+      placeholder: 例如：我想拦截几乎所有下载，但保存单张图片时也会唤起 NDM，有些多余。
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 希望怎么做
+      description: 尽量具体。涉及其他软件或网站时，请说明想怎样配合使用。
+      placeholder: 例如：在扩展里增加「不拦截这些类型」选项。
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 截图、参考软件或目前的替代办法

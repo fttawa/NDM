@@ -1,0 +1,61 @@
+name: 问题反馈
+description: 下载失败、界面异常、扩展无法连接等
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先升级到[最新版本](https://github.com/fttawa/NDM/releases/latest)，并搜索是否已有相同的 issue。
+        **请勿粘贴 Cookie、密码或带签名的私人下载链接**，issue 内容所有人可见。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 哪个部分出了问题
+      options:
+        - HTTP 下载
+        - HLS / 视频
+        - 磁力 / BT
+        - 浏览器扩展
+        - OpenList / AList
+        - 界面与设置
+        - 安装与更新
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题与复现步骤
+      description: 做了什么、实际发生了什么、原本期望怎样。有截图可以直接拖进来。
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        实际结果：
+        期望结果：
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NDM 版本
+      placeholder: 例如 0.3.9
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows 版本
+      placeholder: 例如 Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: 浏览器与扩展版本
+      description: 与浏览器扩展有关时填写
+      placeholder: 例如 Edge 143，扩展 0.3.3
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断信息
+      description: 可在「设置 → 更新与诊断 → 导出诊断」导出后拖到这里，其中不包含链接、Cookie、密码或文件名。
