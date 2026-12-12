@@ -21,9 +21,12 @@ use tokio_util::sync::CancellationToken;
 
 /// 分段最小尺寸
 const MIN_SEGMENT: u64 = 1024 * 1024;
-/// 动态拆分时每一半的最小尺寸：剩余 ≥ 2 × MIN_SPLIT 的分段才会被拆分，
-/// 粒度足够细，空闲连接才能接手小文件和尾段
+/// 速度未知时动态拆分每一半的最小尺寸：剩余 ≥ 2 × MIN_SPLIT 的分段才会被拆分
 const MIN_SPLIT: u64 = 256 * 1024;
+/// 已测得速度时拆分的最小粒度。收尾阶段慢连接剩下的几百 KB 也能被快连接分走
+const MIN_SPLIT_FLOOR: u64 = 64 * 1024;
+/// 新连接建立后还需的额外余量（毫秒），覆盖慢启动
+const SPLIT_SLACK_MS: u64 = 300;
 const MAX_RETRIES: u32 = 5;
 /// 超频检查周期
 const OVERCLOCK_TICK: Duration = Duration::from_millis(150);
@@ -118,6 +121,22 @@ impl SegRt {
     fn is_done(&self) -> bool {
         self.remaining() == 0
     }
+    /// 按当前速度传完剩余部分的预计耗时（毫秒），速度未知时为 None
+    fn eta_ms(&self) -> Option<u64> {
+        let rate = self.rate.load(Ordering::Acquire);
+        (rate > 0).then(|| self.remaining().saturating_mul(1000) / rate)
+    }
+    /// 是否值得拆给新连接：速度已知时按时间判断——后半段由原连接传完所需时间
+    /// 要明显长于新连接建连的耗时，否则拆分只会白白断开连接；速度未知时按尺寸判断
+    fn splittable(&self, latency_ms: u32) -> bool {
+        let rem = self.remaining();
+        match self.eta_ms() {
+            Some(eta) => {
+                rem >= MIN_SPLIT_FLOOR * 2 && eta / 2 > latency_ms as u64 * 2 + SPLIT_SLACK_MS
+            }
+            None => rem >= MIN_SPLIT * 2,
+        }
+    }
 }
 
 /// 一个正在运行的任务的共享状态
@@ -185,9 +204,11 @@ impl ActiveRt {
 
     /// 还有可分给新连接的工作（未分配的分段，或足够大可拆分的分段）
     fn has_work(&self) -> bool {
-        self.segs.lock().iter().any(|s| {
-            !s.is_done() && (!s.assigned.load(Ordering::Acquire) || s.remaining() >= MIN_SPLIT * 2)
-        })
+        let latency = self.latency_ms.load(Ordering::Acquire);
+        self.segs
+            .lock()
+            .iter()
+            .any(|s| !s.is_done() && (!s.assigned.load(Ordering::Acquire) || s.splittable(latency)))
     }
 
     /// 一个延迟内就会传完、随后空闲的连接数
@@ -246,8 +267,9 @@ impl ActiveRt {
             .collect()
     }
 
-    /// 领取一个未分配的分段；没有时把剩余最多的分段一分为二（动态分段）
+    /// 领取一个未分配的分段；没有时把预计最晚传完的分段一分为二（动态分段）
     fn take_segment(&self) -> Option<Arc<SegRt>> {
+        let latency = self.latency_ms.load(Ordering::Acquire);
         let mut segs = self.segs.lock();
         for s in segs.iter() {
             if !s.assigned.load(Ordering::Acquire) && !s.is_done() {
@@ -258,12 +280,10 @@ impl ActiveRt {
         let (idx, best) = segs
             .iter()
             .enumerate()
-            .filter(|(_, s)| !s.is_done())
-            .max_by_key(|(_, s)| s.remaining())?;
+            .filter(|(_, s)| !s.is_done() && s.splittable(latency))
+            // 拖住收尾的是最慢传完的分段，不一定是剩余字节最多的
+            .max_by_key(|(_, s)| (s.eta_ms().unwrap_or(0), s.remaining()))?;
         let rem = best.remaining();
-        if rem < MIN_SPLIT * 2 {
-            return None;
-        }
         let pos = best.pos.load(Ordering::Acquire);
         let end = best.end.load(Ordering::Acquire);
         let mid = pos + rem / 2;
@@ -1295,6 +1315,149 @@ mod tests {
         assert!(rt.retire());
         assert!(!rt.retire());
         assert_eq!(rt.workers.load(Ordering::Acquire), 4);
+    }
+
+    /// 按限速分块读取，模拟一条慢连接
+    struct Throttled {
+        data: std::io::Cursor<Vec<u8>>,
+        rate: u64,
+    }
+    impl std::io::Read for Throttled {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(4096);
+            std::thread::sleep(Duration::from_micros(n as u64 * 1_000_000 / self.rate));
+            self.data.read(&mut buf[..n])
+        }
+    }
+
+    /// 收尾耗时对比：第一条连接只有 100KB/s，其余不限速。
+    /// 手动运行：cargo test --release slow_connection_tail -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn slow_connection_tail() {
+        const TOTAL: u64 = 16 * 1024 * 1024;
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let base = format!("http://{}/f", server.server_addr());
+        let served = Arc::new(AtomicU32::new(0));
+        for _ in 0..8 {
+            let (server, served) = (server.clone(), served.clone());
+            std::thread::spawn(move || {
+                while let Ok(req) = server.recv() {
+                    let range = req
+                        .headers()
+                        .iter()
+                        .find(|h| h.field.equiv("Range"))
+                        .map(|h| h.value.as_str().to_string())
+                        .unwrap();
+                    let (a, b) = range["bytes=".len()..].split_once('-').unwrap();
+                    let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap());
+                    let slow = served.fetch_add(1, Ordering::AcqRel) == 0;
+                    let rate = if slow { 100 * 1024 } else { 1 << 40 };
+                    let body = Throttled {
+                        data: std::io::Cursor::new(vec![7; (b - a + 1) as usize]),
+                        rate,
+                    };
+                    let header = tiny_http::Header::from_bytes(
+                        "Content-Range",
+                        format!("bytes {a}-{b}/{TOTAL}"),
+                    )
+                    .unwrap();
+                    let _ = req.respond(tiny_http::Response::new(
+                        206.into(),
+                        vec![header],
+                        body,
+                        Some((b - a + 1) as usize),
+                        None,
+                    ));
+                }
+            });
+        }
+        let path = std::env::temp_dir().join(format!("ndm-tail-{}.part", uuid::Uuid::new_v4()));
+        let file = Arc::new(
+            OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap(),
+        );
+        file.set_len(TOTAL).unwrap();
+        let rt = Arc::new(ActiveRt::new());
+        *rt.segs.lock() = plan_segments(TOTAL, 4)
+            .iter()
+            .map(|s| Arc::new(SegRt::new(s.start, s.end, s.pos, false)))
+            .collect();
+        rt.segmented.store(true, Ordering::Release);
+        let mut task = partial_task(&base);
+        task.total = Some(TOTAL);
+        let src = Source::from_task(&task);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let limiter = Arc::new(crate::limiter::Limiter::new(0));
+        let started = Instant::now();
+        let mut set = JoinSet::new();
+        // 简化的工作协程：只领取 / 拆分分段并下载，空闲连接持续寻找可拆的工作
+        for _ in 0..4 {
+            let (rt, file, src, client, limiter) = (
+                rt.clone(),
+                file.clone(),
+                src.clone(),
+                client.clone(),
+                limiter.clone(),
+            );
+            set.spawn(async move {
+                let cancel = CancellationToken::new();
+                while !rt.segs.lock().iter().all(|s| s.is_done()) {
+                    match rt.take_segment() {
+                        Some(seg) => {
+                            let _ =
+                                fetch_segment(&limiter, &client, &src, &file, &rt, &seg, &cancel)
+                                    .await;
+                        }
+                        None => tokio::time::sleep(OVERCLOCK_TICK).await,
+                    }
+                }
+            });
+        }
+        while set.join_next().await.is_some() {}
+        let elapsed = started.elapsed();
+        println!(
+            "16MB, one 100KB/s connection: {elapsed:?}, segments {}",
+            rt.segs.lock().len()
+        );
+        assert_eq!(rt.downloaded(), TOTAL);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn slow_tail_is_split_by_time() {
+        let kb = 1024;
+        // 剩 400KB 的慢连接（50KB/s，约 8 秒）与剩 1MB 的快连接（10MB/s，约 0.1 秒）
+        let rt = rt_with(&[
+            (0, 999_999, 999_999 - 400 * kb, true),
+            (1_000_000, 2_048_575, 1_000_000, true),
+        ]);
+        {
+            let segs = rt.segs.lock();
+            segs[0].rate.store(50 * kb, Ordering::Release);
+            segs[1].rate.store(10 * 1024 * kb, Ordering::Release);
+        }
+        rt.latency_ms.store(100, Ordering::Release);
+        assert!(rt.has_work());
+        let new = rt.take_segment().expect("慢尾段应被拆分");
+        assert!(new.start < 1_000_000, "应拆慢分段而非剩余更多的快分段");
+        // 64KB 以下不再拆分
+        let rt = rt_with(&[(0, 199_999, 199_999 - 100 * kb, true)]);
+        rt.segs.lock()[0].rate.store(kb, Ordering::Release);
+        assert!(rt.take_segment().is_none());
+        // 很快就会传完的分段不值得拆
+        let rt = rt_with(&[(0, 9_999_999, 9_999_999 - 2048 * kb, true)]);
+        rt.segs.lock()[0]
+            .rate
+            .store(50 * 1024 * kb, Ordering::Release);
+        rt.latency_ms.store(100, Ordering::Release);
+        assert!(!rt.has_work());
     }
 
     #[test]
