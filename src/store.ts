@@ -13,7 +13,7 @@ export interface AddPrefill {
 }
 
 export type Filter = "all" | "active" | "waiting" | "completed" | "paused" | "error";
-export type View = "home" | "tasks" | "settings" | "bt-settings" | "bt-detail" | "schedule";
+export type View = "home" | "tasks" | "rss" | "settings" | "bt-settings" | "bt-detail" | "schedule";
 
 export const DOWNLOAD_FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "全部下载" },

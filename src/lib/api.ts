@@ -230,7 +230,42 @@ export interface GlassSupport {
 export const resolveGlass = (mode: Settings["glass"], support: GlassSupport): Settings["glass"] =>
   mode !== "none" && support[mode] ? mode : "none";
 
+/** RSS / Atom 订阅 */
+export interface RssFeed {
+  id: string;
+  name: string;
+  url: string;
+  saveDir: string;
+  enabled: boolean;
+  autoDownload: boolean;
+  include: string;
+  exclude: string;
+  regex: boolean;
+  interval: number;
+  lastChecked: number | null;
+  lastError: string | null;
+}
+
+export interface RssItem {
+  key: string;
+  title: string;
+  link: string | null;
+  page: string | null;
+  published: number | null;
+  size: number | null;
+  torrent: boolean;
+  downloaded: boolean;
+  matched: boolean;
+}
+
 export const api = {
+  rssFeeds: () => backend.call<RssFeed[]>("rss_feeds"),
+  rssSave: (feed: RssFeed) => backend.call<RssFeed>("rss_save", { feed }),
+  rssDelete: (id: string) => backend.call<void>("rss_delete", { id }),
+  rssItems: (id: string) => backend.call<RssItem[]>("rss_items", { id }),
+  rssRefresh: (id: string) => backend.call<RssItem[]>("rss_refresh", { id }),
+  rssDownload: (id: string, keys: string[]) => backend.call<number>("rss_download", { id, keys }),
+  onRss: (cb: (feeds: RssFeed[]) => void) => backend.on("ndm://rss", cb),
   glassSupport: () => backend.call<GlassSupport>("glass_support"),
   telemetryStatus: () => backend.call<TelemetryStatus>("telemetry_status"),
   telemetryAsked: () => backend.call<void>("telemetry_asked"),
@@ -374,6 +409,12 @@ export async function windowAction(action: "minimize" | "maximize" | "close") {
 function createMock(): Backend {
   let startup = false;
   let telemetry: TelemetryStatus = { available: true, asked: false, consent: false };
+  let rssFeeds: RssFeed[] = [{ id: "demo", name: "示例订阅", url: "https://example.com/rss.xml", saveDir: "", enabled: true, autoDownload: true, include: "1080p", exclude: "", regex: false, interval: 30, lastChecked: Date.now() - 300000, lastError: null }];
+  let rssItems: RssItem[] = [
+    { key: "1", title: "Show S01E03 1080p", link: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", page: "https://example.com/3", published: Date.now() - 3600000, size: 1.4e9, torrent: true, downloaded: false, matched: true },
+    { key: "2", title: "Show S01E02 1080p", link: "https://example.com/2.torrent", page: null, published: Date.now() - 86400000, size: 1.3e9, torrent: true, downloaded: true, matched: true },
+    { key: "3", title: "Show S01E02 720p", link: "https://example.com/2-720.torrent", page: null, published: Date.now() - 90000000, size: 7e8, torrent: true, downloaded: false, matched: false },
+  ];
   const listeners = new Map<string, Set<(p: unknown) => void>>();
   const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((cb) => cb(p));
   // 仅浏览器预览：便于在控制台模拟后端事件（如浏览器扩展拦截）
@@ -544,6 +585,18 @@ function createMock(): Backend {
             trackers: settings.bt.trackers.map(url => ({url, state: "working", message: ""})),
           } as never;
         }
+        case "rss_feeds": return rssFeeds.map((f) => ({ ...f })) as never;
+        case "rss_save": {
+          const feed = { ...(args.feed as RssFeed) };
+          if (!feed.id) { feed.id = `feed-${Date.now()}`; feed.lastChecked = Date.now(); rssFeeds.push(feed); }
+          else rssFeeds = rssFeeds.map((f) => (f.id === feed.id ? feed : f));
+          emit("ndm://rss", rssFeeds.map((f) => ({ ...f })));
+          return feed as never;
+        }
+        case "rss_delete": rssFeeds = rssFeeds.filter((f) => f.id !== args.id); emit("ndm://rss", rssFeeds.map((f) => ({ ...f }))); return undefined as never;
+        case "rss_items":
+        case "rss_refresh": return rssItems.map((i) => ({ ...i })) as never;
+        case "rss_download": { const keys = args.keys as string[]; rssItems = rssItems.map((i) => (keys.includes(i.key) ? { ...i, downloaded: true } : i)); return keys.length as never; }
         case "telemetry_status": return { ...telemetry } as never;
         case "telemetry_asked": telemetry.asked = true; return undefined as never;
         case "set_telemetry": telemetry = { ...telemetry, asked: true, consent: !!args.enabled }; return { ...telemetry } as never;

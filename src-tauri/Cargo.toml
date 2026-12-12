@@ -36,6 +36,8 @@ sha2 = "0.10"
 base64 = "0.22"
 tauri-plugin-updater = { version = "~2.14", default-features = false, features = ["native-tls", "system-proxy"] }
 updater-http = { package = "reqwest", version = "0.13", default-features = false, features = ["socks"] }
+feed-rs = "3.1.0"
+regex = "1.13.2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

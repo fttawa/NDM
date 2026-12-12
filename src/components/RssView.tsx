@@ -1,0 +1,128 @@
+import { useEffect, useState } from "react";
+import { Download, FolderOpen, Pencil, Plus, RefreshCw, Rss, Trash2, X } from "lucide-react";
+import { api, pickDirectory, type RssFeed, type RssItem } from "../lib/api";
+import { ago, bytes, dateTime } from "../lib/format";
+import { useStore } from "../store";
+import { Modal } from "./Modals";
+import { Switch } from "./ui";
+
+const blank: RssFeed = { id: "", name: "", url: "", saveDir: "", enabled: true, autoDownload: false, include: "", exclude: "", regex: false, interval: 30, lastChecked: null, lastError: null };
+
+export function RssView() {
+  const toast = useStore((s) => s.showToast);
+  const [feeds, setFeeds] = useState<RssFeed[]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [items, setItems] = useState<RssItem[] | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState<RssFeed | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    api.rssFeeds().then(setFeeds).catch(() => {});
+    const off = api.onRss(setFeeds);
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => { void off.then((f) => f()); clearInterval(timer); };
+  }, []);
+  useEffect(() => { if (!current || !feeds.some((f) => f.id === current)) setCurrent(feeds[0]?.id ?? null); }, [feeds, current]);
+  const feed = feeds.find((f) => f.id === current) ?? null;
+  const load = async (id: string, refresh: boolean) => {
+    setBusy(true); setError("");
+    try { setItems(await (refresh ? api.rssRefresh(id) : api.rssItems(id))); }
+    catch (e) { setError(String(e)); if (!refresh) setItems([]); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { setItems(null); setChecked(new Set()); if (current) void load(current, false); }, [current]);
+  // 后台刷新完成后同步条目（下载记录、规则变化）
+  const stamp = feed ? `${feed.lastChecked}|${feed.include}|${feed.exclude}|${feed.regex}` : "";
+  useEffect(() => { if (current && items) api.rssItems(current).then(setItems).catch(() => {}); }, [stamp]);
+
+  const download = async (keys: string[]) => {
+    if (!feed || !keys.length) return;
+    setBusy(true);
+    try { const n = await api.rssDownload(feed.id, keys); toast(`已添加 ${n} 个下载任务`); setChecked(new Set()); setItems(await api.rssItems(feed.id)); }
+    catch (e) { toast(String(e)); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (!feed || !confirm(`删除订阅「${feed.name || feed.url}」？已下载的任务不受影响。`)) return;
+    await api.rssDelete(feed.id).catch((e) => toast(String(e)));
+  };
+  const downloadable = (items ?? []).filter((i) => i.link);
+  const allChecked = downloadable.length > 0 && downloadable.every((i) => checked.has(i.key));
+
+  return <div>
+    <header className="view-head">
+      <div><h1>订阅 <span className="page-count">{feeds.length}</span></h1><p className="muted">定时检查 RSS / Atom 订阅，按规则自动下载新条目</p></div>
+      <div className="toolbar-actions"><button className="btn primary" onClick={() => setEditing({ ...blank })}><Plus size={17} /> 添加订阅</button></div>
+    </header>
+    {!feeds.length ? <section className="tile glass rss-empty"><Rss size={28} /><p>还没有订阅。添加订阅地址后，可以浏览条目手动下载，或设置规则自动下载新条目。</p></section> :
+    <div className="rss-layout">
+      <nav className="tile glass rss-feeds" aria-label="订阅列表">
+        {feeds.map((f) => <button key={f.id} className={`rss-feed ${f.id === current ? "active" : ""}`} onClick={() => setCurrent(f.id)}>
+          <span className="ellipsis">{f.name || f.url}</span>
+          <span className={`small ${f.lastError ? "err" : "muted"}`}>{f.lastError ? "刷新失败" : !f.enabled ? "已停用" : f.autoDownload ? "自动下载" : "仅浏览"}</span>
+        </button>)}
+      </nav>
+      {feed && <section className="tile glass rss-items">
+        <div className="rss-head">
+          <div className="rss-title"><b className="ellipsis">{feed.name || feed.url}</b><span className="muted small ellipsis">{feed.lastChecked ? `${ago(feed.lastChecked, now)}刷新` : "尚未刷新"} · 每 {feed.interval} 分钟 · 保存到 {feed.saveDir || "默认目录"}</span></div>
+          <div className="toolbar-actions">
+            <button className="btn glass" disabled={busy} onClick={() => void load(feed.id, true)}><RefreshCw size={15} className={busy ? "spin" : ""} /> 刷新</button>
+            <button className="icon-btn ghost" title="编辑" aria-label="编辑订阅" onClick={() => setEditing({ ...feed })}><Pencil size={16} /></button>
+            <button className="icon-btn ghost" title="删除" aria-label="删除订阅" onClick={() => void remove()}><Trash2 size={16} /></button>
+          </div>
+        </div>
+        {(error || feed.lastError) && <p className="err small" role="alert">{error || feed.lastError}</p>}
+        {items === null ? <p className="muted small">加载中…</p> : !items.length ? <p className="muted small">没有条目</p> : <>
+          <div className="rss-bar">
+            <label className="check-row"><input type="checkbox" checked={allChecked} onChange={() => setChecked(allChecked ? new Set() : new Set(downloadable.map((i) => i.key)))} /><span>全选</span></label>
+            <span className="muted small">{items.length} 个条目 · {items.filter((i) => i.matched).length} 个符合规则</span>
+            <button className="btn primary" disabled={busy || !checked.size} onClick={() => void download([...checked])}><Download size={15} /> 下载选中{checked.size ? `（${checked.size}）` : ""}</button>
+          </div>
+          <ul className="rss-list">{items.map((i) => <li key={i.key} className={i.downloaded ? "done" : ""}>
+            <input type="checkbox" aria-label={i.title} disabled={!i.link} checked={checked.has(i.key)} onChange={() => { const next = new Set(checked); if (next.has(i.key)) next.delete(i.key); else next.add(i.key); setChecked(next); }} />
+            <div className="rss-item-main">
+              {i.page ? <a className="ellipsis" href={i.page} onClick={(e) => { e.preventDefault(); void api.openUrl(i.page!); }}>{i.title}</a> : <span className="ellipsis">{i.title}</span>}
+              <span className="muted small">{[i.published && dateTime(i.published), i.size && bytes(i.size), !i.link ? "无下载链接" : i.torrent ? "BT" : "文件"].filter(Boolean).join(" · ")}</span>
+            </div>
+            {i.downloaded ? <span className="rss-tag">已下载</span> : i.matched && feed.autoDownload ? <span className="rss-tag accent">符合规则</span> : null}
+          </li>)}</ul>
+        </>}
+      </section>}
+    </div>}
+    <FeedEditor feed={editing} onClose={() => setEditing(null)} onSaved={(f) => { setEditing(null); setCurrent(f.id); }} />
+  </div>;
+}
+
+function FeedEditor({ feed, onClose, onSaved }: { feed: RssFeed | null; onClose: () => void; onSaved: (f: RssFeed) => void }) {
+  const [draft, setDraft] = useState<RssFeed>(blank);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { if (feed) { setDraft(feed); setError(""); } }, [feed]);
+  const set = (patch: Partial<RssFeed>) => { setDraft((d) => ({ ...d, ...patch })); setError(""); };
+  return <Modal open={!!feed} onClose={() => !busy && onClose()} width={540}>
+    <form className="rss-form" onSubmit={async (e) => {
+      e.preventDefault(); setBusy(true);
+      try { onSaved(await api.rssSave({ ...draft, interval: Number(draft.interval) || 30 })); } catch (err) { setError(String(err)); } finally { setBusy(false); }
+    }}>
+      <div className="modal-head"><div className="modal-icon"><Rss size={18} /></div><div><h2>{draft.id ? "编辑订阅" : "添加订阅"}</h2><p className="muted">支持 RSS 与 Atom，条目可为磁力链接、种子或文件</p></div><button type="button" className="icon-btn ghost" disabled={busy} onClick={onClose} aria-label="关闭"><X size={18} /></button></div>
+      <label className="field"><span>订阅地址</span><input className="input mono" type="url" required autoFocus value={draft.url} placeholder="https://…" onChange={(e) => set({ url: e.target.value })} /></label>
+      <div className="field-grid">
+        <label className="field"><span>名称</span><input className="input" value={draft.name} placeholder="留空使用订阅标题" onChange={(e) => set({ name: e.target.value })} /></label>
+        <label className="field"><span>刷新间隔（分钟）</span><input className="input" type="number" min={5} max={1440} value={draft.interval} onChange={(e) => set({ interval: Number(e.target.value) })} /></label>
+      </div>
+      <label className="field"><span>保存目录</span><div className="rss-dir"><input className="input" value={draft.saveDir} placeholder="留空使用默认下载目录" onChange={(e) => set({ saveDir: e.target.value })} /><button type="button" className="btn glass" onClick={async () => { const d = await pickDirectory(draft.saveDir || undefined); if (d) set({ saveDir: d }); }}><FolderOpen size={15} /></button></div></label>
+      <label className="check-row"><Switch label="启用定时刷新" checked={draft.enabled} onChange={(v) => set({ enabled: v })} /><span>启用定时刷新</span></label>
+      <label className="check-row"><Switch label="自动下载符合规则的新条目" checked={draft.autoDownload} onChange={(v) => set({ autoDownload: v })} /><span>自动下载符合规则的新条目</span></label>
+      <div className="field-grid">
+        <label className="field"><span>包含</span><input className="input mono" value={draft.include} placeholder={draft.regex ? "正则，如 S\\d+E\\d+.*1080p" : "关键词，空格分隔，需全部出现"} onChange={(e) => set({ include: e.target.value })} /></label>
+        <label className="field"><span>排除</span><input className="input mono" value={draft.exclude} placeholder={draft.regex ? "正则" : "出现任意一个即排除"} onChange={(e) => set({ exclude: e.target.value })} /></label>
+      </div>
+      <label className="check-row"><Switch label="使用正则表达式" checked={draft.regex} onChange={(v) => set({ regex: v })} /><span>使用正则表达式（不区分大小写）</span></label>
+      <p className="muted small">包含留空表示全部条目。只自动下载添加订阅之后新出现的条目，已有条目可在列表中勾选下载。下载过的条目会被记住，即使任务删除或文件移走也不会重复下载。</p>
+      {error && <p className="err" role="alert">{error}</p>}
+      <div className="modal-foot"><button type="button" className="btn glass" disabled={busy} onClick={onClose}>取消</button><button type="submit" className="btn primary" disabled={busy || !draft.url.trim()}>{busy ? "保存中…" : "保存"}</button></div>
+    </form>
+  </Modal>;
+}

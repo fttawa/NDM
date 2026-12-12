@@ -10,6 +10,7 @@ mod limiter;
 mod manager;
 mod model;
 mod power;
+mod rss;
 mod schedule;
 mod startup;
 mod storage;
@@ -120,6 +121,9 @@ pub fn run() {
             let telemetry = Arc::new(telemetry::Telemetry::new(mgr.data_dir.clone()));
             app.manage(telemetry.clone());
             telemetry.start(mgr.clone());
+            let rss = Arc::new(rss::Rss::new(mgr.data_dir.clone()));
+            app.manage(rss.clone());
+            rss.start(mgr.clone());
             build_tray(app)?;
             if !background {
                 show_main(app.handle());
@@ -158,6 +162,12 @@ pub fn run() {
             telemetry::telemetry_status,
             telemetry::telemetry_asked,
             telemetry::set_telemetry,
+            rss::rss_feeds,
+            rss::rss_save,
+            rss::rss_delete,
+            rss::rss_items,
+            rss::rss_refresh,
+            rss::rss_download,
             commands::set_settings,
             commands::add_tasks,
             commands::inspect_hls,

@@ -5,6 +5,7 @@ import { Sidebar, TitleBar, Toast } from "./components/Shell";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { HomeView } from "./components/HomeView";
 import { TasksView } from "./components/TasksView";
+import { RssView } from "./components/RssView";
 import { BtSettingsView, SettingsShell } from "./components/BtSettingsView";
 import { BtDetailView } from "./components/BtDetailView";
 import { UpdateNotice } from "./components/UpdateNotice";
@@ -108,7 +109,7 @@ export default function App() {
         <TitleBar />
         {/* 设置的三个分类共用一个外壳，切换分类时标题和标签不重建 */}
         <div className="content" key={settingsTab ? "settings" : view}>
-          {view === "home" ? <HomeView /> : view === "tasks" ? <TasksView /> : view === "bt-detail" ? <BtDetailView /> : (
+          {view === "home" ? <HomeView /> : view === "tasks" ? <TasksView /> : view === "rss" ? <RssView /> : view === "bt-detail" ? <BtDetailView /> : (
             <SettingsShell active={settingsTab!}>
               {settingsTab === "bt" ? <BtSettingsView /> : settingsTab === "schedule" ? <ScheduleView /> : <SettingsView />}
             </SettingsShell>

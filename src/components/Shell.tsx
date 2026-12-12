@@ -1,4 +1,4 @@
-import { ArrowDownToLine, House, Minus, Plus, Settings2, Square, X } from "lucide-react";
+import { ArrowDownToLine, House, Minus, Plus, Rss, Settings2, Square, X } from "lucide-react";
 import { windowAction } from "../lib/api";
 import { speed } from "../lib/format";
 import { useStore } from "../store";
@@ -50,6 +50,9 @@ export function Sidebar() {
         </button>
         <button className={`nav-btn ${view === "tasks" || view === "bt-detail" ? "active" : ""}`} onClick={() => setView("tasks")} aria-current={view === "tasks" || view === "bt-detail" ? "page" : undefined}>
           <ArrowDownToLine size={18} /><span>下载</span>
+        </button>
+        <button className={`nav-btn ${view === "rss" ? "active" : ""}`} onClick={() => setView("rss")} aria-current={view === "rss" ? "page" : undefined}>
+          <Rss size={18} /><span>订阅</span>
         </button>
       </div>
       <div className="nav-footer">
