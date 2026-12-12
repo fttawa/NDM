@@ -184,6 +184,7 @@ pub fn run() {
             commands::update_status,
             commands::set_browser_user_agent,
             commands::effective_glass,
+            commands::glass_support,
             capture::get_capture,
             capture::get_batch,
             capture::capture_ready,

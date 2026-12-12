@@ -1,6 +1,6 @@
 import { FolderOpen, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { animateWindowHeight, api, pickDirectory, type CapturePayload, type Task } from "../lib/api";
+import { animateWindowHeight, api, pickDirectory, resolveGlass, type CapturePayload, type Task } from "../lib/api";
 import { bytes } from "../lib/format";
 import { CaptureProgress } from "./CaptureProgress";
 import { FileIcon } from "./TaskCard";
@@ -43,9 +43,9 @@ export function CaptureCard({ id }: { id: string }) {
   const close = () => api.closeCapture(id);
 
   useEffect(() => {
-    Promise.all([api.getCapture(id), api.getSettings(), api.getTasks()]).then(([c, s, tasks]) => {
+    Promise.all([api.getCapture(id), api.getSettings(), api.getTasks(), api.glassSupport()]).then(([c, s, tasks, support]) => {
       if (!c) return close();
-      document.documentElement.dataset.glass = s.glass;
+      document.documentElement.dataset.glass = resolveGlass(s.glass, support);
       document.documentElement.dataset.theme = s.theme;
       setCap(c);
       setName(c.fileName || nameFromUrl(c.url));

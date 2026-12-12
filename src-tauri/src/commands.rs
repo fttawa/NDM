@@ -112,10 +112,11 @@ pub fn refresh_glass(app: &AppHandle) {
     };
     let want = app.state::<Arc<Manager>>().settings().glass;
     let maximized = w.is_maximized().unwrap_or(false);
-    let effective = if want == "acrylic" && maximized {
+    let support = glass_support();
+    let effective = if want == "acrylic" && maximized && support.acrylic {
         "mica".to_string()
     } else {
-        want
+        support.resolve(&want).to_string()
     };
     let state = app.state::<GlassState>();
     let mut cur = state.0.lock();
@@ -375,9 +376,52 @@ pub fn disk_info(path: String) -> Option<DiskInfo> {
     })
 }
 
-/// 设置窗口毛玻璃效果：acrylic | mica | none
+/// 当前系统可用的窗口材质
+#[derive(serde::Serialize, Clone, Copy)]
+pub struct GlassSupport {
+    /// 亚克力需要 Windows 11 22H2（build 22523+）的系统背景接口。
+    /// 更早的系统会退回旧接口，拖动窗口时严重卡顿（#6），因此视为不支持。
+    pub acrylic: bool,
+    /// 云母需要 Windows 11（build 22000+）
+    pub mica: bool,
+}
+
+impl GlassSupport {
+    fn from_build(build: u32) -> Self {
+        Self {
+            acrylic: build >= 22523,
+            mica: build >= 22000,
+        }
+    }
+
+    /// 不支持的材质改为关闭，前端据此使用不透明背景
+    pub fn resolve(self, mode: &str) -> &str {
+        match mode {
+            "acrylic" if self.acrylic => "acrylic",
+            "mica" if self.mica => "mica",
+            _ => "none",
+        }
+    }
+}
+
+fn windows_build() -> u32 {
+    winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+        .ok()
+        .and_then(|build| build.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn glass_support() -> GlassSupport {
+    static SUPPORT: std::sync::OnceLock<GlassSupport> = std::sync::OnceLock::new();
+    *SUPPORT.get_or_init(|| GlassSupport::from_build(windows_build()))
+}
+
+/// 设置窗口毛玻璃效果：acrylic | mica | none；系统不支持的材质按关闭处理
 pub fn apply_glass(window: &WebviewWindow, mode: &str) {
-    let result = match mode {
+    let result = match glass_support().resolve(mode) {
         "acrylic" => window.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).build()),
         "mica" => window.set_effects(EffectsBuilder::new().effect(Effect::Mica).build()),
         _ => window.set_effects(None),
@@ -421,4 +465,24 @@ pub fn update_status(
 #[tauri::command]
 pub fn set_browser_user_agent(m: M, value: String) -> Result<(), String> {
     m.set_browser_user_agent(value)
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::GlassSupport;
+
+    #[test]
+    fn unsupported_materials_fall_back_to_none() {
+        let win10 = GlassSupport::from_build(19045);
+        assert_eq!(win10.resolve("acrylic"), "none");
+        assert_eq!(win10.resolve("mica"), "none");
+        let win11_21h2 = GlassSupport::from_build(22000);
+        assert_eq!(win11_21h2.resolve("acrylic"), "none");
+        assert_eq!(win11_21h2.resolve("mica"), "mica");
+        let win11 = GlassSupport::from_build(22631);
+        assert_eq!(win11.resolve("acrylic"), "acrylic");
+        assert_eq!(win11.resolve("mica"), "mica");
+        assert_eq!(win11.resolve("none"), "none");
+        assert_eq!(GlassSupport::from_build(0).resolve("acrylic"), "none");
+    }
 }

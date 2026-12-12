@@ -11,7 +11,7 @@ function GithubMark({ size = 14 }: { size?: number }) {
   );
 }
 import { useEffect, useState } from "react";
-import { api, pickDirectory, pickExportPath, pickImportPath, writeClipboard, type ImportPreview, type BridgeStatus, type Settings, type TelemetryStatus } from "../lib/api";
+import { api, pickDirectory, pickExportPath, pickImportPath, writeClipboard, type ImportPreview, type BridgeStatus, type GlassSupport, type Settings, type TelemetryStatus } from "../lib/api";
 import { useStore } from "../store";
 import { Segmented, Slider, Switch } from "./ui";
 import { Modal } from "./Modals";
@@ -62,6 +62,7 @@ export function SettingsView() {
   const [customPending, setCustomPending] = useState(false);
   const [bridge, setBridge] = useState<BridgeStatus | null>(null);
   const [startup, setStartup] = useState<boolean | null>(null);
+  const [glassSupport, setGlassSupport] = useState<GlassSupport | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null);
   const [startupBusy, setStartupBusy] = useState(false);
   const [startupError, setStartupError] = useState("");
@@ -69,6 +70,7 @@ export function SettingsView() {
 
   useEffect(() => {
     api.telemetryStatus().then(setTelemetry).catch(() => {});
+    api.glassSupport().then(setGlassSupport).catch(() => {});
     api.getStartup().then(setStartup).catch(error => setStartupError(String(error)));
   }, []);
 
@@ -153,7 +155,8 @@ export function SettingsView() {
               <div className="gp-line short" />
             </div>
           </div>
-          <p className="muted small">亚克力会透出并模糊桌面；云母更淡雅且省电（仅 Windows 11）。</p>
+          <p className="muted small">亚克力会透出并模糊桌面（需 Windows 11 22H2 及以上）；云母更淡雅且省电（需 Windows 11）。</p>
+          {glassSupport && settings.glass !== "none" && !glassSupport[settings.glass] && <p className="small warn">当前系统不支持该材质，已自动改用不透明背景。</p>}
         </Tile>
 
         <Tile icon={<Layers size={18} />} title="同时下载任务数" desc="超出的任务将排队">

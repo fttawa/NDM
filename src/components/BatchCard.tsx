@@ -1,6 +1,6 @@
 import { FolderDown, FolderOpen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, pickDirectory, type BatchPayload } from "../lib/api";
+import { api, pickDirectory, resolveGlass, type BatchPayload } from "../lib/api";
 import { bytes } from "../lib/format";
 import { FileIcon } from "./TaskCard";
 import { Switch } from "./ui";
@@ -39,9 +39,9 @@ export function BatchCard({ id }: { id: string }) {
   const close = () => api.closeCapture(id);
 
   useEffect(() => {
-    Promise.all([api.getBatch(id), api.getSettings()]).then(([b, s]) => {
+    Promise.all([api.getBatch(id), api.getSettings(), api.glassSupport()]).then(([b, s, support]) => {
       if (!b) return close();
-      document.documentElement.dataset.glass = s.glass;
+      document.documentElement.dataset.glass = resolveGlass(s.glass, support);
       document.documentElement.dataset.theme = s.theme;
       setBatch(b);
       setSelected(new Set(b.items.map((_, i) => i)));

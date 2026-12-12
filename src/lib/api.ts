@@ -220,7 +220,18 @@ export interface TelemetryStatus {
   consent: boolean;
 }
 
+/** 当前系统可用的窗口材质；Windows 10 上两者均不可用 */
+export interface GlassSupport {
+  acrylic: boolean;
+  mica: boolean;
+}
+
+/** 系统不支持的材质按关闭处理，与后端 GlassSupport::resolve 一致 */
+export const resolveGlass = (mode: Settings["glass"], support: GlassSupport): Settings["glass"] =>
+  mode !== "none" && support[mode] ? mode : "none";
+
 export const api = {
+  glassSupport: () => backend.call<GlassSupport>("glass_support"),
   telemetryStatus: () => backend.call<TelemetryStatus>("telemetry_status"),
   telemetryAsked: () => backend.call<void>("telemetry_asked"),
   setTelemetry: (enabled: boolean) => backend.call<TelemetryStatus>("set_telemetry", { enabled }),
@@ -625,6 +636,8 @@ function createMock(): Backend {
         case "capture_ready":
         case "close_capture":
           return undefined as never;
+        case "glass_support":
+          return { acrylic: true, mica: true } as never;
         case "effective_glass":
           return settings.glass as never;
         case "bridge_status":

@@ -165,6 +165,11 @@ void run(json const& config, Input& input) {
     auto original_trackers = handle.trackers();
     auto apply_torrent_settings = [&] {
         bool priv = handle.torrent_file() && handle.torrent_file()->priv();
+        // Supplemental trackers sit in a higher tier. Without this, libtorrent stops at the
+        // first tier that answers, even with zero peers, and never asks them (#8).
+        // Private torrents keep the default so only their own tiers are tried in order.
+        lt::settings_pack tiers; tiers.set_bool(lt::settings_pack::announce_to_all_tiers, !priv);
+        session.apply_settings(tiers);
         if (!bt.value("pex", true) || priv || local) handle.set_flags(lt::torrent_flags::disable_pex);
         else handle.unset_flags(lt::torrent_flags::disable_pex);
         if (!bt.value("dht", true) || priv || local) handle.set_flags(lt::torrent_flags::disable_dht);
