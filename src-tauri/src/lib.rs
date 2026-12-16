@@ -1,3 +1,4 @@
+mod aria2;
 mod bridge;
 mod bt_config;
 mod capture;
@@ -111,6 +112,7 @@ pub fn run() {
                 bridge.start(mgr.clone());
             }
             app.manage(bridge);
+            app.manage(tauri::async_runtime::block_on(aria2::Aria2::new(&mgr)));
             app.manage(commands::GlassState::default());
             app.manage(capture::Captures::default());
             commands::refresh_glass(app.handle());
@@ -157,6 +159,8 @@ pub fn run() {
             commands::bt_defaults,
             commands::bt_metadata,
             commands::get_settings,
+            aria2::aria2_settings,
+            aria2::set_aria2,
             startup::get_startup,
             startup::set_startup,
             telemetry::telemetry_status,

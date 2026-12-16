@@ -519,6 +519,11 @@ impl Manager {
         tasks
     }
 
+    /// 查询队列统计和 RPC 进度时，避免复制所有任务的种子元数据。
+    pub fn read_tasks<T>(&self, read: impl FnOnce(&[Task]) -> T) -> T {
+        read(&self.tasks.lock())
+    }
+
     pub fn task(&self, id: &str) -> Option<Task> {
         self.tasks.lock().iter().find(|t| t.id == id).cloned()
     }

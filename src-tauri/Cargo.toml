@@ -29,6 +29,10 @@ percent-encoding = "2"
 parking_lot = "0.12"
 fs2 = "0.4"
 tiny_http = "0.12"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+subtle = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 m3u8-rs = "6"
 hmac = "0.12"

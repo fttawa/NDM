@@ -1190,6 +1190,14 @@ button {
 .set-row > span svg {
   flex: none;
 }
+.rpc-form { display: grid; gap: 12px; }
+.rpc-fields { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 12px; }
+.rpc-fields .field > span { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.rpc-fields input { min-width: 0; }
+.rpc-key { display: flex; gap: 3px; align-items: center; }
+.rpc-key input { flex: 1; }
+.rpc-endpoint { user-select: text; overflow-wrap: anywhere; }
+.rpc-form .err { overflow-wrap: anywhere; }
 .toggle-item {
   display: flex;
   flex-direction: column;

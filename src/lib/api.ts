@@ -173,6 +173,18 @@ export interface BridgeStatus {
   error: string | null;
 }
 
+export interface Aria2Config {
+  enabled: boolean;
+  port: number;
+  secret: string;
+}
+
+export interface Aria2Status {
+  config: Aria2Config;
+  running: boolean;
+  error: string | null;
+}
+
 export interface AddOptions {
   scheduledAt?: number | null;
   saveDir?: string;
@@ -303,6 +315,8 @@ export const api = {
   effectiveGlass: () => backend.call<Settings["glass"]>("effective_glass"),
   onGlass: (cb: (g: Settings["glass"]) => void) => backend.on("ndm://glass", cb),
   bridgeStatus: () => backend.call<BridgeStatus>("bridge_status"),
+  aria2Settings: () => backend.call<Aria2Status>("aria2_settings"),
+  setAria2: (config: Aria2Config) => backend.call<Aria2Status>("set_aria2", { config }),
   exportData: (path: string) => backend.call<void>("export_data", { path }),
   previewImport: (path: string) => backend.call<ImportPreview>("preview_import", { path }),
   importData: (ticket: string) => backend.call<string>("import_data", { ticket }),
@@ -409,6 +423,7 @@ export async function windowAction(action: "minimize" | "maximize" | "close") {
 
 function createMock(): Backend {
   let startup = false;
+  let aria2: Aria2Config = { enabled: false, port: 6800, secret: "ndm-preview" };
   let telemetry: TelemetryStatus = { available: true, asked: false, consent: false };
   let rssFeeds: RssFeed[] = [{ id: "demo", name: "示例订阅", url: "https://example.com/rss.xml", saveDir: "", enabled: true, autoDownload: true, include: "1080p", exclude: "", regex: false, interval: 30, lastChecked: Date.now() - 300000, lastError: null }];
   let rssItems: RssItem[] = [
@@ -696,6 +711,11 @@ function createMock(): Backend {
           return settings.glass as never;
         case "bridge_status":
           return { running: settings.browserIntegration, port: 16800, error: null } as never;
+        case "set_aria2":
+          aria2 = { ...(args.config as Aria2Config) };
+          return { config: aria2, running: aria2.enabled, error: null } as never;
+        case "aria2_settings":
+          return { config: aria2, running: aria2.enabled, error: null } as never;
         case "check_update":
         case "update_status":
           return { phase: cmd === "check_update" ? "current" : "idle", version: __APP_VERSION__, notes: "", source: "GitHub", downloaded: 0, total: null, checkedAt: cmd === "check_update" ? Date.now() : null, error: "" } as never;

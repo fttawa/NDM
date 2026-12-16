@@ -58,6 +58,8 @@ export default function App() {
       }
       if (!text || text === lastClip.current) return;
       lastClip.current = text;
+      // 从 RPC 设置复制到脚本的本机接口地址不应弹出新建下载窗口。
+      if (/^http:\/\/127\.0\.0\.1:\d+\/jsonrpc$/i.test(text)) return;
       const s = useStore.getState();
       if (s.addOpen || s.refreshId) return;
       const urls = extractUrls(text).filter((u) => !s.tasks.some((t) => t.url === u));

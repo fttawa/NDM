@@ -1,4 +1,4 @@
-import { Bell, Clipboard, Copy, FolderOpen, Gauge, Globe, Layers, Network, Palette, Plug, Power, RefreshCw, Users, Zap } from "lucide-react";
+import { Bell, Cable, Clipboard, Copy, FolderOpen, Gauge, Globe, Layers, Network, Palette, Plug, Power, RefreshCw, Users, Zap } from "lucide-react";
 
 const GITHUB_URL = "https://github.com/fttawa/NDM";
 
@@ -15,6 +15,7 @@ import { api, pickDirectory, pickExportPath, pickImportPath, writeClipboard, typ
 import { useStore } from "../store";
 import { Segmented, Slider, Switch } from "./ui";
 import { Modal } from "./Modals";
+import { Aria2Settings } from "./Aria2Settings";
 import { ReleaseNotes } from "./ReleaseNotes";
 import { updateBusy, updateLabels, useUpdateStatus } from "./UpdateNotice";
 import { bytes, dateTime } from "../lib/format";
@@ -280,6 +281,10 @@ export function SettingsView() {
           <p className="muted small">
             安装：在浏览器打开 chrome://extensions（Edge 为 edge://extensions），开启「开发者模式」，点击「加载已解压的扩展程序」并选择扩展目录。
           </p>
+        </Tile>
+
+        <Tile icon={<Cable size={18} />} title="Aria2 RPC" desc="接收网页或脚本发送的下载任务" className="span-2">
+          <Aria2Settings />
         </Tile>
 
         <Tile icon={<Power size={18} />} title="行为" desc="启动、托盘、通知与剪贴板" className="span-2">
