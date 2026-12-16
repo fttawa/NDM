@@ -5,7 +5,8 @@
 use crate::manager::{AddOptions, Manager};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use tokio::sync::Notify;
 
 /// 订阅源内容的最大尺寸
 const MAX_FEED: usize = 8 * 1024 * 1024;
-/// 每个订阅记住的最近条目数，用于判断哪些是新条目
+/// 当前页以外，只保留最近的条目标识。下载记录不受此限制。
 const MAX_SEEN: usize = 1000;
 const MIN_INTERVAL: u32 = 5;
 const MAX_INTERVAL: u32 = 24 * 60;
@@ -38,6 +39,8 @@ pub struct Feed {
     pub interval: u32,
     pub last_checked: Option<u64>,
     pub last_error: Option<String>,
+    /// 第一次成功刷新可能返回空列表，不能仅凭 seen 是否为空判断。
+    initialized: bool,
     /// 已见过的条目，只对之后出现的新条目自动下载
     #[serde(skip_serializing_if = "Vec::is_empty")]
     seen: Vec<String>,
@@ -58,6 +61,7 @@ impl Default for Feed {
             interval: 30,
             last_checked: None,
             last_error: None,
+            initialized: false,
             seen: Vec::new(),
         }
     }
@@ -79,22 +83,26 @@ pub struct Item {
     pub matched: bool,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
 struct Saved {
     feeds: Vec<Feed>,
     /// 已下载条目的标识与种子 hash（btih:xxx）
-    history: Vec<String>,
+    history: BTreeSet<String>,
 }
 
 pub struct Rss {
     path: PathBuf,
     saved: Mutex<Saved>,
-    history: Mutex<HashSet<String>>,
-    items: Mutex<HashMap<String, Vec<Item>>>,
-    /// 正在刷新的订阅，避免并发刷新同一个订阅
-    busy: Mutex<HashSet<String>>,
+    items: Mutex<HashMap<String, Cached>>,
+    /// 页面首次打开与后台定时刷新可能同时触发，等待同一个订阅的结果。
+    refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     wake: Notify,
+}
+
+struct Cached {
+    url: String,
+    items: Vec<Item>,
 }
 
 /// 编译后的匹配规则
@@ -170,12 +178,19 @@ fn info_hash_key(url: &str) -> Option<String> {
 }
 
 /// 解析订阅内容。下载链接优先取磁力 / 种子，其次是附件；普通网页链接只作为条目页面
-pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Item>), String> {
-    let feed = feed_rs::parser::parse(bytes).map_err(|e| format!("无法解析订阅内容：{e}"))?;
+fn parse(bytes: &[u8], base: &str) -> Result<(String, Vec<Item>), String> {
+    let feed = feed_rs::parser::Builder::new()
+        .base_uri(Some(base))
+        // 缺少 GUID 时用下面选中的附件地址，避免解析器为同一附件生成随机 ID。
+        .id_generator(|_, _, _| String::new())
+        .build()
+        .parse(bytes)
+        .map_err(|e| format!("无法解析订阅内容：{e}"))?;
     let title = feed
         .title
         .map(|t| t.content.trim().to_string())
         .unwrap_or_default();
+    let mut keys = HashSet::new();
     let items = feed
         .entries
         .into_iter()
@@ -200,10 +215,14 @@ pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Item>), String> {
                     || link.rel.as_deref() == Some("enclosure")
                 {
                     candidates.push((href, link.media_type.clone(), link.length));
-                } else if page.is_none() && href.starts_with("http") {
+                } else if page.is_none() && href.starts_with("https://") {
                     page = Some(href);
                 }
             }
+            candidates.retain(|(url, ..)| {
+                reqwest::Url::parse(url)
+                    .is_ok_and(|u| matches!(u.scheme(), "magnet" | "http" | "https"))
+            });
             let best = candidates
                 .iter()
                 .find(|(url, ..)| is_magnet(url))
@@ -225,6 +244,7 @@ pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Item>), String> {
             let key = if entry.id.trim().is_empty() {
                 best.as_ref()
                     .map(|b| b.0.clone())
+                    .or_else(|| page.clone())
                     .unwrap_or_else(|| title.clone())
             } else {
                 entry.id.trim().to_string()
@@ -244,8 +264,45 @@ pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Item>), String> {
                 matched: false,
             }
         })
+        .filter(|item| keys.insert(item.key.clone()))
         .collect();
     Ok((title, items))
+}
+
+impl Saved {
+    fn current(&mut self, feed: &Feed) -> Result<&mut Feed, String> {
+        self.feeds
+            .iter_mut()
+            .find(|f| f.id == feed.id && f.url == feed.url)
+            .ok_or_else(|| "订阅已更改或删除".into())
+    }
+
+    // 不同源常常都从 1 开始编号。用订阅地址区分 GUID，重建同一订阅仍能识别；
+    // 同一种子的 Info Hash 则在所有源之间共享。
+    fn entry_key(feed: &Feed, item: &Item) -> String {
+        let mut hash = Sha256::new();
+        hash.update(feed.url.as_bytes());
+        hash.update([0]);
+        hash.update(item.key.as_bytes());
+        format!("entry:{:x}", hash.finalize())
+    }
+
+    fn downloaded(&self, feed: &Feed, item: &Item) -> bool {
+        self.history.contains(&Self::entry_key(feed, item))
+            || self.history.contains(&item.key) // 兼容早期直接存储 GUID 的记录
+            || item
+                .link
+                .as_deref()
+                .and_then(info_hash_key)
+                .is_some_and(|k| self.history.contains(&k))
+    }
+
+    fn remember(&mut self, feed: &Feed, item: &Item, hash: Option<String>) {
+        self.history.insert(Self::entry_key(feed, item));
+        if let Some(k) = hash.or_else(|| item.link.as_deref().and_then(info_hash_key)) {
+            self.history.insert(k);
+        }
+    }
 }
 
 impl Rss {
@@ -255,32 +312,25 @@ impl Rss {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let history = saved.history.iter().cloned().collect();
         Self {
             path,
             saved: Mutex::new(saved),
-            history: Mutex::new(history),
             items: Mutex::new(HashMap::new()),
-            busy: Mutex::new(HashSet::new()),
+            refreshing: Mutex::new(HashMap::new()),
             wake: Notify::new(),
         }
     }
 
-    fn save(&self) {
-        let data = {
-            let mut saved = self.saved.lock();
-            saved.history = self.history.lock().iter().cloned().collect();
-            saved.history.sort();
-            serde_json::to_vec_pretty(&*saved)
-        };
-        match data {
-            Ok(data) => {
-                if let Err(e) = crate::storage::atomic_write(&self.path, &data) {
-                    eprintln!("Cannot save rss.json: {e}");
-                }
-            }
-            Err(e) => eprintln!("Cannot serialize rss.json: {e}"),
-        }
+    /// 串行写入，防止较早的刷新结果覆盖另一订阅刚保存的下载记录。
+    fn change<T>(&self, edit: impl FnOnce(&mut Saved) -> Result<T, String>) -> Result<T, String> {
+        let mut saved = self.saved.lock();
+        let mut next = saved.clone();
+        let result = edit(&mut next)?;
+        let data = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
+        crate::storage::atomic_write(&self.path, &data)
+            .map_err(|e| format!("无法保存订阅和下载记录：{e}"))?;
+        *saved = next;
+        Ok(result)
     }
 
     fn feed(&self, id: &str) -> Option<Feed> {
@@ -299,28 +349,25 @@ impl Rss {
             .collect()
     }
 
-    fn is_downloaded(&self, item: &Item) -> bool {
-        let history = self.history.lock();
-        history.contains(&item.key)
-            || item
-                .link
-                .as_deref()
-                .and_then(info_hash_key)
-                .is_some_and(|k| history.contains(&k))
-    }
-
     /// 为条目补上「已下载」「符合规则」标记
     fn annotate(&self, feed: &Feed, items: &mut [Item]) {
         let rule = Rule::new(feed).ok();
+        let saved = self.saved.lock();
         for item in items.iter_mut() {
-            item.downloaded = self.is_downloaded(item);
+            item.downloaded = saved.downloaded(feed, item);
             item.matched =
                 item.link.is_some() && rule.as_ref().is_some_and(|r| r.matches(&item.title));
         }
     }
 
     fn cached(&self, feed: &Feed) -> Option<Vec<Item>> {
-        let mut items = self.items.lock().get(&feed.id).cloned()?;
+        let mut items = self
+            .items
+            .lock()
+            .get(&feed.id)
+            .filter(|cached| cached.url == feed.url)?
+            .items
+            .clone();
         self.annotate(feed, &mut items);
         Some(items)
     }
@@ -329,7 +376,7 @@ impl Rss {
         let _ = mgr.app.emit("ndm://rss", self.feeds());
     }
 
-    async fn fetch(mgr: &Manager, url: &str) -> Result<Vec<u8>, String> {
+    async fn fetch(mgr: &Manager, url: &str) -> Result<(String, Vec<u8>), String> {
         use futures_util::StreamExt;
         let resp = mgr
             .client()
@@ -337,114 +384,113 @@ impl Rss {
             .timeout(Duration::from_secs(30))
             .send()
             .await
-            .map_err(|e| format!("无法获取订阅：{e}"))?;
+            .map_err(|e| format!("无法获取订阅：{}", e.without_url()))?;
         if !resp.status().is_success() {
             return Err(format!("订阅服务器返回 HTTP {}", resp.status().as_u16()));
         }
+        let base = resp.url().to_string();
         let mut body = Vec::new();
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            body.extend_from_slice(&chunk.map_err(|e| format!("无法获取订阅：{e}"))?);
+            body.extend_from_slice(
+                &chunk.map_err(|e| format!("无法获取订阅：{}", e.without_url()))?,
+            );
             if body.len() > MAX_FEED {
                 return Err("订阅内容过大".into());
             }
         }
-        Ok(body)
+        Ok((base, body))
     }
 
-    /// 刷新一个订阅；`auto` 为真时按规则下载新出现的条目
+    /// 缓存未命中时，页面读取和定时刷新必须执行相同的追更逻辑。
     async fn refresh(
-        self: &Arc<Self>,
+        &self,
         mgr: &Arc<Manager>,
         id: &str,
-        auto: bool,
+        force: bool,
     ) -> Result<Vec<Item>, String> {
-        if !self.busy.lock().insert(id.to_string()) {
-            return Err("订阅正在刷新".into());
-        }
-        let result = self.refresh_inner(mgr, id, auto).await;
-        self.busy.lock().remove(id);
-        result
-    }
-
-    async fn refresh_inner(
-        self: &Arc<Self>,
-        mgr: &Arc<Manager>,
-        id: &str,
-        auto: bool,
-    ) -> Result<Vec<Item>, String> {
+        let lock = self.refreshing.lock().entry(id.into()).or_default().clone();
+        let _guard = lock.lock().await;
         let feed = self.feed(id).ok_or("订阅不存在")?;
+        if !force {
+            if let Some(items) = self.cached(&feed) {
+                return Ok(items);
+            }
+        }
         let fetched = match Self::fetch(mgr, &feed.url).await {
-            Ok(bytes) => parse(&bytes),
+            Ok((base, bytes)) => parse(&bytes, &base),
             Err(e) => Err(e),
         };
         let now = crate::model::now_ms();
         let (title, mut items) = match fetched {
             Ok(v) => v,
             Err(error) => {
-                if let Some(f) = self.saved.lock().feeds.iter_mut().find(|f| f.id == id) {
+                self.change(|saved| {
+                    let f = saved.current(&feed)?;
                     f.last_checked = Some(now);
                     f.last_error = Some(error.clone());
-                }
-                self.save();
+                    Ok(())
+                })?;
                 self.emit(mgr);
                 return Err(error);
             }
         };
-        let fresh: Vec<String> = {
-            let mut saved = self.saved.lock();
-            let Some(f) = saved.feeds.iter_mut().find(|f| f.id == id) else {
-                return Err("订阅不存在".into());
-            };
+        // 网络请求期间可能编辑了规则、关闭了自动下载或更换了订阅地址。
+        let mut feed = self.saved.lock().current(&feed)?.clone();
+        let fresh = observe(&mut feed, &items);
+        self.annotate(&feed, &mut items);
+        let mut last_error = None;
+        if feed.enabled && feed.auto_download && !fresh.is_empty() {
+            let fresh: HashSet<String> = fresh.into_iter().collect();
+            let mut failed = HashSet::new();
+            for item in items
+                .iter()
+                .filter(|i| i.matched && !i.downloaded && fresh.contains(&i.key))
+            {
+                if let Err(e) = self.download(mgr, &feed, item, true).await {
+                    failed.insert(&item.key);
+                    last_error = Some(format!("自动下载失败，下次刷新重试：{e}"));
+                }
+            }
+            feed.seen.retain(|k| !failed.contains(k));
+            self.annotate(&feed, &mut items);
+        }
+        self.change(|saved| {
+            let f = saved.current(&feed)?;
             f.last_checked = Some(now);
-            f.last_error = None;
+            f.last_error = last_error;
             if f.name.trim().is_empty() && !title.is_empty() {
                 f.name = title;
             }
-            observe(f, &items)
-        };
-        let feed = self.feed(id).ok_or("订阅不存在")?;
-        self.annotate(&feed, &mut items);
-        self.items.lock().insert(id.to_string(), items.clone());
-        self.save();
-        if auto && feed.auto_download {
-            let fresh: HashSet<String> = fresh.into_iter().collect();
-            let wanted: Vec<Item> = items
-                .iter()
-                .filter(|i| i.matched && !i.downloaded && fresh.contains(&i.key))
-                .cloned()
-                .collect();
-            for item in &wanted {
-                if let Err(e) = self.download(mgr, &feed, item).await {
-                    eprintln!("RSS auto download failed: {e}");
-                }
-            }
-            if !wanted.is_empty() {
-                self.annotate(&feed, &mut items);
-                self.items.lock().insert(id.to_string(), items.clone());
-            }
-        }
+            f.initialized = true;
+            f.seen = std::mem::take(&mut feed.seen);
+            Ok(())
+        })?;
+        self.items.lock().insert(
+            id.to_string(),
+            Cached {
+                url: feed.url,
+                items: items.clone(),
+            },
+        );
         self.emit(mgr);
         Ok(items)
     }
 
-    fn remember(&self, item: &Item, extra: Option<String>) {
-        let mut history = self.history.lock();
-        history.insert(item.key.clone());
-        if let Some(k) = item.link.as_deref().and_then(info_hash_key) {
-            history.insert(k);
+    /// 返回是否实际新增任务。手动勾选和自动刷新共用去重记录。
+    async fn download(
+        &self,
+        mgr: &Arc<Manager>,
+        feed: &Feed,
+        item: &Item,
+        auto: bool,
+    ) -> Result<bool, String> {
+        if self.saved.lock().downloaded(feed, item) {
+            return Ok(false);
         }
-        if let Some(k) = extra {
-            history.insert(k);
-        }
-    }
-
-    /// 把条目加入下载队列，成功后记入下载记录
-    async fn download(&self, mgr: &Arc<Manager>, feed: &Feed, item: &Item) -> Result<(), String> {
         let link = item.link.clone().ok_or("该条目没有下载链接")?;
-        let save_dir = Some(feed.save_dir.clone()).filter(|d| !d.trim().is_empty());
         let mut options = AddOptions {
-            save_dir,
+            save_dir: None,
             file_name: None,
             file_names: None,
             connections: None,
@@ -459,13 +505,6 @@ impl Rss {
             let bytes = Self::fetch_torrent(mgr, &link).await?;
             let (source, name, _) = crate::torrent::parse_metainfo(&bytes)?;
             hash_key = Some(format!("btih:{}", source.info_hash));
-            if hash_key
-                .as_ref()
-                .is_some_and(|k| self.history.lock().contains(k))
-            {
-                self.remember(item, None);
-                return Ok(());
-            }
             options.file_name = Some(name);
             let url = source.magnet_url();
             options.torrent = Some(source);
@@ -473,15 +512,31 @@ impl Rss {
         } else {
             link
         };
-        match mgr.add_tasks(vec![url], options) {
-            Ok(_) => {}
-            // 同一种子已在任务列表中，视为已下载
-            Err(e) if e.contains("已在任务列表中") => {}
-            Err(e) => return Err(e),
-        }
-        self.remember(item, hash_key);
-        self.save();
-        Ok(())
+        self.change(|saved| {
+            let current = saved.current(feed)?;
+            if auto
+                && (!current.enabled
+                    || !current.auto_download
+                    || !Rule::new(current)?.matches(&item.title))
+            {
+                return Ok(false);
+            }
+            options.save_dir = Some(current.save_dir.clone()).filter(|d| !d.trim().is_empty());
+            // 种子下载期间其他订阅或手动操作可能已经添加了同一个资源。
+            let duplicate = saved.downloaded(feed, item)
+                || hash_key.as_ref().is_some_and(|k| saved.history.contains(k));
+            let added = if duplicate {
+                false
+            } else {
+                match mgr.add_tasks(vec![url], options) {
+                    Ok(_) => true,
+                    Err(e) if e.contains("已在任务列表中") => false,
+                    Err(e) => return Err(e),
+                }
+            };
+            saved.remember(feed, item, hash_key);
+            Ok(added)
+        })
     }
 
     async fn fetch_torrent(mgr: &Manager, url: &str) -> Result<Vec<u8>, String> {
@@ -492,14 +547,16 @@ impl Rss {
             .timeout(Duration::from_secs(60))
             .send()
             .await
-            .map_err(|e| format!("无法下载种子：{e}"))?;
+            .map_err(|e| format!("无法下载种子：{}", e.without_url()))?;
         if !resp.status().is_success() {
             return Err(format!("种子服务器返回 HTTP {}", resp.status().as_u16()));
         }
         let mut body = Vec::new();
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
-            body.extend_from_slice(&chunk.map_err(|e| format!("无法下载种子：{e}"))?);
+            body.extend_from_slice(
+                &chunk.map_err(|e| format!("无法下载种子：{}", e.without_url()))?,
+            );
             if body.len() > crate::torrent::MAX_META {
                 return Err("种子文件过大".into());
             }
@@ -541,15 +598,19 @@ impl Rss {
 /// 记录本次见到的条目，返回可以自动下载的新条目。
 /// 第一次刷新只记录已有条目，不自动下载，避免一次性下载整个订阅的历史内容
 fn observe(feed: &mut Feed, items: &[Item]) -> Vec<String> {
-    let first = feed.seen.is_empty();
+    let first = !feed.initialized && feed.seen.is_empty();
+    feed.initialized = true;
     let seen: HashSet<&String> = feed.seen.iter().collect();
     let fresh: Vec<String> = items
         .iter()
         .filter(|i| !seen.contains(&i.key))
         .map(|i| i.key.clone())
         .collect();
-    feed.seen.splice(0..0, fresh.iter().cloned());
-    feed.seen.truncate(MAX_SEEN);
+    // 源本身超过上限时，不能让同一页的旧条目在下次刷新时被误认为新增。
+    let current: HashSet<_> = items.iter().map(|i| &i.key).collect();
+    feed.seen.retain(|key| !current.contains(key));
+    feed.seen.splice(0..0, items.iter().map(|i| i.key.clone()));
+    feed.seen.truncate(MAX_SEEN.max(items.len()));
     if first {
         Vec::new()
     } else {
@@ -560,6 +621,7 @@ fn observe(feed: &mut Feed, items: &[Item]) -> Vec<String> {
 fn validate(feed: &mut Feed) -> Result<(), String> {
     feed.url = feed.url.trim().to_string();
     feed.name = feed.name.trim().to_string();
+    feed.save_dir = feed.save_dir.trim().to_string();
     let url = reqwest::Url::parse(&feed.url).map_err(|_| "订阅地址无效")?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err("订阅地址需以 http:// 或 https:// 开头".into());
@@ -580,16 +642,20 @@ pub fn rss_feeds(rss: R) -> Vec<Feed> {
 #[tauri::command]
 pub fn rss_save(rss: R, m: M, mut feed: Feed) -> Result<Feed, String> {
     validate(&mut feed)?;
-    {
-        let mut saved = rss.saved.lock();
+    rss.change(|saved| {
+        if saved
+            .feeds
+            .iter()
+            .any(|f| f.id != feed.id && f.url == feed.url)
+        {
+            return Err("该订阅已存在".into());
+        }
+        feed.initialized = false;
+        feed.seen.clear();
+        feed.last_checked = None;
+        feed.last_error = None;
         if feed.id.is_empty() {
-            if saved.feeds.iter().any(|f| f.url == feed.url) {
-                return Err("该订阅已存在".into());
-            }
             feed.id = uuid::Uuid::new_v4().to_string();
-            feed.last_checked = None;
-            feed.last_error = None;
-            feed.seen = Vec::new();
             saved.feeds.push(feed.clone());
         } else {
             let old = saved
@@ -597,48 +663,50 @@ pub fn rss_save(rss: R, m: M, mut feed: Feed) -> Result<Feed, String> {
                 .iter_mut()
                 .find(|f| f.id == feed.id)
                 .ok_or("订阅不存在")?;
-            let url_changed = old.url != feed.url;
-            feed.seen = if url_changed {
-                Vec::new()
-            } else {
-                std::mem::take(&mut old.seen)
-            };
-            if url_changed {
-                feed.last_checked = None;
-                feed.last_error = None;
-            } else {
+            if old.url == feed.url {
+                feed.initialized = old.initialized;
+                feed.seen = std::mem::take(&mut old.seen);
                 feed.last_checked = old.last_checked;
                 feed.last_error = old.last_error.clone();
             }
             *old = feed.clone();
         }
-    }
+        Ok(())
+    })?;
     if feed.last_checked.is_none() {
         rss.items.lock().remove(&feed.id);
         rss.wake.notify_one();
     }
-    rss.save();
     rss.emit(&m);
     feed.seen = Vec::new();
     Ok(feed)
 }
 
 #[tauri::command]
-pub fn rss_delete(rss: R, m: M, id: String) {
-    rss.saved.lock().feeds.retain(|f| f.id != id);
+pub fn rss_delete(rss: R, m: M, id: String) -> Result<(), String> {
+    rss.change(|saved| {
+        saved.feeds.retain(|f| f.id != id);
+        Ok(())
+    })?;
     rss.items.lock().remove(&id);
-    rss.save();
+    rss.refreshing.lock().remove(&id);
     rss.emit(&m);
+    Ok(())
 }
 
 /// 已缓存的条目；还没刷新过时立即刷新
 #[tauri::command]
-pub async fn rss_items(rss: R<'_>, m: M<'_>, id: String) -> Result<Vec<Item>, String> {
-    let feed = rss.feed(&id).ok_or("订阅不存在")?;
-    if let Some(items) = rss.cached(&feed) {
-        return Ok(items);
+pub async fn rss_items(
+    rss: R<'_>,
+    m: M<'_>,
+    id: String,
+    cached_only: Option<bool>,
+) -> Result<Option<Vec<Item>>, String> {
+    if cached_only.unwrap_or(false) {
+        let feed = rss.feed(&id).ok_or("订阅不存在")?;
+        return Ok(rss.cached(&feed));
     }
-    rss.inner().refresh(m.inner(), &id, false).await
+    rss.inner().refresh(m.inner(), &id, false).await.map(Some)
 }
 
 #[tauri::command]
@@ -655,12 +723,15 @@ pub async fn rss_download(
     keys: Vec<String>,
 ) -> Result<usize, String> {
     let feed = rss.feed(&id).ok_or("订阅不存在")?;
+    let keys: HashSet<_> = keys.into_iter().collect();
     let items: Vec<Item> = rss
         .items
         .lock()
         .get(&id)
-        .map(|items| {
-            items
+        .filter(|cached| cached.url == feed.url)
+        .map(|cached| {
+            cached
+                .items
                 .iter()
                 .filter(|i| keys.contains(&i.key))
                 .cloned()
@@ -670,8 +741,9 @@ pub async fn rss_download(
     let mut added = 0;
     let mut errors = Vec::new();
     for item in &items {
-        match rss.download(m.inner(), &feed, item).await {
-            Ok(()) => added += 1,
+        match rss.download(m.inner(), &feed, item, false).await {
+            Ok(true) => added += 1,
+            Ok(false) => {}
             Err(e) => errors.push(format!("{}：{e}", item.title)),
         }
     }
@@ -685,6 +757,7 @@ pub async fn rss_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+    const BASE: &str = "https://example.com/rss.xml";
 
     const RSS: &str = r#"<?xml version="1.0"?>
 <rss version="2.0"><channel><title>Test Feed</title>
@@ -696,7 +769,7 @@ mod tests {
 
     #[test]
     fn parses_download_links() {
-        let (title, items) = parse(RSS.as_bytes()).unwrap();
+        let (title, items) = parse(RSS.as_bytes(), BASE).unwrap();
         assert_eq!(title, "Test Feed");
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].key, "a1");
@@ -719,9 +792,23 @@ mod tests {
         let atom = r#"<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
 <entry><id>x</id><title>Ep 1</title><updated>2026-01-01T00:00:00Z</updated>
 <link rel="enclosure" type="application/x-bittorrent" href="https://e.com/x.torrent"/></entry></feed>"#;
-        let (_, items) = parse(atom.as_bytes()).unwrap();
+        let (_, items) = parse(atom.as_bytes(), BASE).unwrap();
         assert_eq!(items[0].link.as_deref(), Some("https://e.com/x.torrent"));
         assert!(items[0].published.is_some());
+    }
+
+    #[test]
+    fn enclosures_without_guid_have_stable_keys_and_resolve_relative_urls() {
+        let xml = br#"<rss version="2.0"><channel><title>Feed</title>
+        <item><title>One</title><enclosure url="1.torrent" type="application/x-bittorrent"/></item>
+        <item><title>Duplicate</title><enclosure url="1.torrent" type="application/x-bittorrent"/></item>
+        <item><title>Two</title><enclosure url="https://example.com/2.bin" type="application/octet-stream"/></item>
+        </channel></rss>"#;
+        let (_, items) = parse(xml, BASE).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].key, "https://example.com/1.torrent");
+        assert!(items[0].torrent);
+        assert_eq!(items, parse(xml, BASE).unwrap().1);
     }
 
     #[test]
@@ -749,7 +836,7 @@ mod tests {
 
     #[test]
     fn only_items_after_first_refresh_are_new() {
-        let (_, items) = parse(RSS.as_bytes()).unwrap();
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
         let mut feed = Feed::default();
         assert!(observe(&mut feed, &items).is_empty(), "首次刷新不自动下载");
         assert!(observe(&mut feed, &items).is_empty(), "没有新条目");
@@ -763,7 +850,7 @@ mod tests {
         );
         assert_eq!(observe(&mut feed, &next), vec!["a4".to_string()]);
         assert!(observe(&mut feed, &next).is_empty());
-        // 记住的条目有上限
+        // 当前页本身大于缓存上限，重复刷新也不下载历史内容。
         let many: Vec<Item> = (0..MAX_SEEN + 50)
             .map(|n| Item {
                 key: format!("k{n}"),
@@ -771,7 +858,29 @@ mod tests {
             })
             .collect();
         assert_eq!(observe(&mut feed, &many).len(), MAX_SEEN + 50);
+        assert!(observe(&mut feed, &many).is_empty());
+        observe(&mut feed, &items);
         assert_eq!(feed.seen.len(), MAX_SEEN);
+    }
+
+    #[test]
+    fn first_update_after_an_empty_feed_is_new_even_after_restart() {
+        let mut feed = Feed::default();
+        assert!(observe(&mut feed, &[]).is_empty());
+        let mut loaded = serde_json::from_slice(&serde_json::to_vec(&feed).unwrap()).unwrap();
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
+        assert_eq!(observe(&mut loaded, &items), ["a1", "a2", "a3"]);
+    }
+
+    #[test]
+    fn failed_write_does_not_report_a_saved_subscription() {
+        let rss = Rss::new(std::env::temp_dir().join(format!("ndm-rss-{}", uuid::Uuid::new_v4())));
+        let result = rss.change(|saved| {
+            saved.feeds.push(Feed::default());
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(rss.feeds().is_empty());
     }
 
     #[test]
@@ -793,13 +902,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ndm-rss-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let rss = Rss::new(dir.clone());
-        let (_, mut items) = parse(RSS.as_bytes()).unwrap();
-        rss.remember(&items[1], None);
-        rss.save();
+        let (_, mut items) = parse(RSS.as_bytes(), BASE).unwrap();
+        let original = Feed {
+            url: BASE.into(),
+            ..Default::default()
+        };
+        let other = Feed {
+            url: "https://other.example.org/rss".into(),
+            ..Default::default()
+        };
+        rss.change(|s| {
+            s.remember(&original, &items[0], None);
+            s.remember(&original, &items[1], None);
+            Ok(())
+        })
+        .unwrap();
         // 重新加载后记录仍在；同一种子换了 guid 也算已下载
         let rss = Rss::new(dir.clone());
+        rss.annotate(&original, &mut items);
+        assert!(items[0].downloaded);
         items[1].key = "other-guid".into();
-        rss.annotate(&Feed::default(), &mut items);
+        rss.annotate(&other, &mut items);
         assert!(!items[0].downloaded);
         assert!(items[1].downloaded);
         assert!(items[0].matched && !items[2].matched);

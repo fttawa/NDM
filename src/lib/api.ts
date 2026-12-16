@@ -263,6 +263,7 @@ export const api = {
   rssSave: (feed: RssFeed) => backend.call<RssFeed>("rss_save", { feed }),
   rssDelete: (id: string) => backend.call<void>("rss_delete", { id }),
   rssItems: (id: string) => backend.call<RssItem[]>("rss_items", { id }),
+  rssCached: (id: string) => backend.call<RssItem[] | null>("rss_items", { id, cachedOnly: true }),
   rssRefresh: (id: string) => backend.call<RssItem[]>("rss_refresh", { id }),
   rssDownload: (id: string, keys: string[]) => backend.call<number>("rss_download", { id, keys }),
   onRss: (cb: (feeds: RssFeed[]) => void) => backend.on("ndm://rss", cb),
