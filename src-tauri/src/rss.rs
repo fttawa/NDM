@@ -601,16 +601,21 @@ fn observe(feed: &mut Feed, items: &[Item]) -> Vec<String> {
     let first = !feed.initialized && feed.seen.is_empty();
     feed.initialized = true;
     let seen: HashSet<&String> = feed.seen.iter().collect();
-    let fresh: Vec<String> = items
+    // 有些源先发布标题，稍后才补上种子。以首次出现下载链接的时间为准。
+    let links = items
         .iter()
-        .filter(|i| !seen.contains(&i.key))
-        .map(|i| i.key.clone())
+        .filter(|item| item.link.is_some())
+        .map(|item| &item.key);
+    let fresh: Vec<String> = links
+        .clone()
+        .filter(|key| !seen.contains(*key))
+        .cloned()
         .collect();
     // 源本身超过上限时，不能让同一页的旧条目在下次刷新时被误认为新增。
-    let current: HashSet<_> = items.iter().map(|i| &i.key).collect();
+    let current: HashSet<_> = links.clone().collect();
     feed.seen.retain(|key| !current.contains(key));
-    feed.seen.splice(0..0, items.iter().map(|i| i.key.clone()));
-    feed.seen.truncate(MAX_SEEN.max(items.len()));
+    feed.seen.splice(0..0, links.cloned());
+    feed.seen.truncate(MAX_SEEN.max(current.len()));
     if first {
         Vec::new()
     } else {
@@ -714,14 +719,30 @@ pub async fn rss_refresh(rss: R<'_>, m: M<'_>, id: String) -> Result<Vec<Item>, 
     rss.inner().refresh(m.inner(), &id, true).await
 }
 
-/// 手动下载勾选的条目，返回成功加入的数量
+#[derive(Default, Serialize)]
+pub struct DownloadReport {
+    added: usize,
+    failures: Vec<(String, String)>,
+}
+
+impl DownloadReport {
+    fn record(&mut self, key: &str, result: Result<bool, String>) {
+        match result {
+            Ok(true) => self.added += 1,
+            Ok(false) => {}
+            Err(e) => self.failures.push((key.to_owned(), e)),
+        }
+    }
+}
+
+/// 手动下载勾选的条目，保留部分成功时每个失败条目的原因。
 #[tauri::command]
 pub async fn rss_download(
     rss: R<'_>,
     m: M<'_>,
     id: String,
     keys: Vec<String>,
-) -> Result<usize, String> {
+) -> Result<DownloadReport, String> {
     let feed = rss.feed(&id).ok_or("订阅不存在")?;
     let keys: HashSet<_> = keys.into_iter().collect();
     let items: Vec<Item> = rss
@@ -738,20 +759,12 @@ pub async fn rss_download(
                 .collect()
         })
         .unwrap_or_default();
-    let mut added = 0;
-    let mut errors = Vec::new();
+    let mut report = DownloadReport::default();
     for item in &items {
-        match rss.download(m.inner(), &feed, item, false).await {
-            Ok(true) => added += 1,
-            Ok(false) => {}
-            Err(e) => errors.push(format!("{}：{e}", item.title)),
-        }
+        report.record(&item.key, rss.download(m.inner(), &feed, item, false).await);
     }
     rss.emit(&m);
-    if added == 0 && !errors.is_empty() {
-        return Err(errors.join("\n"));
-    }
-    Ok(added)
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -869,7 +882,32 @@ mod tests {
         assert!(observe(&mut feed, &[]).is_empty());
         let mut loaded = serde_json::from_slice(&serde_json::to_vec(&feed).unwrap()).unwrap();
         let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
-        assert_eq!(observe(&mut loaded, &items), ["a1", "a2", "a3"]);
+        assert_eq!(observe(&mut loaded, &items), ["a1", "a2"]);
+    }
+
+    #[test]
+    fn late_enclosure_is_new_only_once_for_the_same_guid() {
+        let (_, mut items) = parse(RSS.as_bytes(), BASE).unwrap();
+        let mut feed = Feed::default();
+        assert!(observe(&mut feed, &items).is_empty());
+        items[2].link = Some("https://example.com/3.torrent".into());
+        assert_eq!(observe(&mut feed, &items), ["a3"]);
+        let link = items[2].link.take();
+        assert!(observe(&mut feed, &items).is_empty());
+        items[2].link = link;
+        assert!(observe(&mut feed, &items).is_empty());
+    }
+
+    #[test]
+    fn manual_batch_reports_failures_alongside_successes_and_skips_duplicates() {
+        let mut report = DownloadReport::default();
+        report.record("new", Ok(true));
+        report.record("duplicate", Ok(false));
+        report.record("unavailable", Err("HTTP 503".into()));
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            serde_json::json!({"added": 1, "failures": [["unavailable", "HTTP 503"]]})
+        );
     }
 
     #[test]

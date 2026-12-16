@@ -46,6 +46,7 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
   const toast = useStore((s) => s.showToast);
   const [items, setItems] = useState<RssItem[] | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [failures, setFailures] = useState(new Map<string, string>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const update = (next: RssItem[]) => {
@@ -70,16 +71,18 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
 
   const refresh = async () => {
     setBusy(true);
-    try { update(await api.rssRefresh(feed.id)); }
+    try { update(await api.rssRefresh(feed.id)); setFailures(new Map()); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
   const download = async () => {
     setBusy(true);
     try {
-      const n = await api.rssDownload(feed.id, [...checked]);
+      const { added, failures } = await api.rssDownload(feed.id, [...checked]);
+      setFailures(new Map(failures));
       update(await api.rssItems(feed.id));
-      toast(n ? `已添加 ${n} 个下载任务` : "所选条目均已添加");
+      if (failures.length) toast(`已添加 ${added} 个下载任务，${failures.length} 个失败`);
+      else toast(added ? `已添加 ${added} 个下载任务` : "所选条目均已添加");
     } catch (e) { toast(String(e)); }
     finally { setBusy(false); }
   };
@@ -111,6 +114,7 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
             <div className="rss-item-main">
               {i.page ? <a className="ellipsis" href={i.page} onClick={(e) => { e.preventDefault(); void api.openUrl(i.page!); }}>{i.title}</a> : <span className="ellipsis">{i.title}</span>}
               <span className="muted small">{[i.published && dateTime(i.published), i.size && bytes(i.size), !i.link ? "无下载链接" : i.torrent ? "BT" : "文件"].filter(Boolean).join(" · ")}</span>
+              {!i.downloaded && failures.has(i.key) && <span className="err small" role="alert">{failures.get(i.key)}</span>}
             </div>
             {i.downloaded ? <span className="rss-tag">已添加</span> : i.matched && feed.autoDownload && feed.enabled ? <span className="rss-tag accent">符合规则</span> : null}
           </li>)}</ul>

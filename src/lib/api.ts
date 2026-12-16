@@ -277,7 +277,7 @@ export const api = {
   rssItems: (id: string) => backend.call<RssItem[]>("rss_items", { id }),
   rssCached: (id: string) => backend.call<RssItem[] | null>("rss_items", { id, cachedOnly: true }),
   rssRefresh: (id: string) => backend.call<RssItem[]>("rss_refresh", { id }),
-  rssDownload: (id: string, keys: string[]) => backend.call<number>("rss_download", { id, keys }),
+  rssDownload: (id: string, keys: string[]) => backend.call<{ added: number; failures: [string, string][] }>("rss_download", { id, keys }),
   onRss: (cb: (feeds: RssFeed[]) => void) => backend.on("ndm://rss", cb),
   glassSupport: () => backend.call<GlassSupport>("glass_support"),
   telemetryStatus: () => backend.call<TelemetryStatus>("telemetry_status"),
@@ -612,7 +612,11 @@ function createMock(): Backend {
         case "rss_delete": rssFeeds = rssFeeds.filter((f) => f.id !== args.id); emit("ndm://rss", rssFeeds.map((f) => ({ ...f }))); return undefined as never;
         case "rss_items":
         case "rss_refresh": return rssItems.map((i) => ({ ...i })) as never;
-        case "rss_download": { const keys = args.keys as string[]; rssItems = rssItems.map((i) => (keys.includes(i.key) ? { ...i, downloaded: true } : i)); return keys.length as never; }
+        case "rss_download": {
+          const keys = args.keys as string[];
+          rssItems = rssItems.map((i) => (keys.includes(i.key) ? { ...i, downloaded: true } : i));
+          return { added: keys.length, failures: [] } as never;
+        }
         case "telemetry_status": return { ...telemetry } as never;
         case "telemetry_asked": telemetry.asked = true; return undefined as never;
         case "set_telemetry": telemetry = { ...telemetry, asked: true, consent: !!args.enabled }; return { ...telemetry } as never;

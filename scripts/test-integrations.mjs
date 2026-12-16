@@ -38,6 +38,7 @@ const server = createServer((req, res) => {
       item('low', 'Show E01 720p', '/low.bin'),
       item('excluded', 'Show E02 1080p trailer', '/trailer.bin'),
       item(`torrent-${phase === 3 ? 'again' : 'original'}`, 'Show E03 1080p', '/sample.torrent'),
+      phase === 1 ? '<item><guid>late</guid><title>Show E04 1080p</title></item>' : item('late', 'Show E04 1080p', '/late.bin'),
     ] : phase === 1 ? [] : [item(`magnet-${phase}`, 'Episode HD', magnet)];
     res.setHeader('Content-Type', 'application/rss+xml');
     res.end(`<rss version="2.0"><channel><title>NDM</title>${entries.join('')}</channel></rss>`);
@@ -108,7 +109,11 @@ try {
       const now = new Date();
       const minute = now.getHours() * 60 + now.getMinutes();
       settings.downloadWindow = { enabled: true, start: (minute + 90) % 1440, end: (minute + 100) % 1440 };
-      for (const feed of rss.feeds) { feed.lastChecked = null; feed.seen = feed.id === 'series' ? ['old'] : []; }
+      for (const feed of rss.feeds) {
+        feed.lastChecked = null;
+        // On the third run, even losing the recent item cache must not cause re-downloads.
+        if (phase === 3) feed.seen = feed.id === 'series' ? ['old'] : [];
+      }
     }
     write(join(data, 'settings.json'), settings);
     write(join(data, 'aria2.json'), { enabled: true, port, secret });
@@ -169,13 +174,14 @@ try {
     const db = new DatabaseSync(join(data, 'state.db'), { readOnly: true });
     const tasks = db.prepare('SELECT payload FROM tasks').all().map(row => JSON.parse(row.payload));
     db.close();
-    assert.equal(tasks.length, [0, 4, 2, 0][phase]);
+    assert.equal(tasks.length, [0, 4, 3, 0][phase]);
     if (phase === 2) {
-      assert.ok(tasks.every(t => t.status === 'waiting' && t.torrent));
-      assert.equal(tasks.find(t => t.torrent.version === 2).saveDir, join(temp, 'Series'));
-      assert.equal(tasks.find(t => t.torrent.version === 1).saveDir, join(temp, 'Other'));
+      assert.ok(tasks.every(t => t.status === 'waiting'));
+      assert.equal(tasks.find(t => t.url === `${base}/late.bin`).saveDir, join(temp, 'Series'));
+      assert.equal(tasks.find(t => t.torrent?.version === 2).saveDir, join(temp, 'Series'));
+      assert.equal(tasks.find(t => t.torrent?.version === 1).saveDir, join(temp, 'Other'));
     }
-    console.log(`PASS  RSS ${phase}/3 — ${['', 'rule filtering, independent directory and retryable error', 'empty initial feed, torrent retry and moved-file history', 'new GUIDs with the same info hashes, no tasks recreated'][phase]}`);
+    console.log(`PASS  RSS ${phase}/3 — ${['', 'rule filtering, independent directory and retryable error', 'empty initial feed, late enclosure, torrent retry and moved-file history', 'new GUIDs with the same info hashes, no tasks recreated'][phase]}`);
   }
 } finally {
   await stop();
