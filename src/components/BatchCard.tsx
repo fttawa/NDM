@@ -110,73 +110,77 @@ export function BatchCard({ id }: { id: string }) {
 
   return (
     <div className="capture batch" data-tauri-drag-region>
-      <div className="cap-head" data-tauri-drag-region>
-        <div className="file-icon" style={{ width: 46, height: 46, ["--c" as string]: "#b4b4b8" }}>
-          <FolderDown size={22} strokeWidth={1.9} />
-        </div>
-        <div className="cap-title" data-tauri-drag-region>
-          <div className="cap-name static" title={batch.title} data-tauri-drag-region>
-            {batch.title}
+      <div className="cap-body" data-tauri-drag-region>
+        <div className="cap-head" data-tauri-drag-region>
+          <div className="file-icon" style={{ width: 46, height: 46, ["--c" as string]: "#b4b4b8" }}>
+            <FolderDown size={22} strokeWidth={1.9} />
           </div>
-          <div className="cap-meta" data-tauri-drag-region>
-            <span>{batch.source === "openlist" ? "OpenList" : "批量下载"}</span>
-            <span>{hostOf(batch.referrer)}</span>
-            <span>
-              {batch.items.length} 个文件{batch.truncated ? "（已截断）" : ""}
-            </span>
-          </div>
-        </div>
-        <CaptureControls />
-        <button className="icon-btn ghost" onClick={close} aria-label="取消">
-          <X size={17} />
-        </button>
-      </div>
-
-      <div className="batch-list">
-        <label className="batch-row head">
-          <input
-            type="checkbox"
-            checked={allSelected}
-            ref={(el) => {
-              if (el) el.indeterminate = selected.size > 0 && !allSelected;
-            }}
-            onChange={() => setSelected(allSelected ? new Set() : new Set(batch.items.map((_, i) => i)))}
-          />
-          <span className="batch-name">全选</span>
-          <span className="batch-size">大小</span>
-        </label>
-        <div className="batch-scroll">
-          {batch.items.map((it, i) => (
-            <label key={i} className={`batch-row ${selected.has(i) ? "" : "off"}`}>
-              <input type="checkbox" checked={selected.has(i)} onChange={() => toggle(i)} />
-              <FileIcon name={it.name} size={22} />
-              <span className="batch-name" title={it.dir ? `${it.dir}/${it.name}` : it.name}>
-                {it.dir && <span className="batch-dir">{it.dir}/</span>}
-                {it.name}
+          <div className="cap-title" data-tauri-drag-region>
+            <div className="cap-name static" title={batch.title} data-tauri-drag-region>
+              {batch.title}
+            </div>
+            <div className="cap-meta" data-tauri-drag-region>
+              <span>{batch.source === "openlist" ? "OpenList" : "批量下载"}</span>
+              <span>{hostOf(batch.referrer)}</span>
+              <span>
+                {batch.items.length} 个文件{batch.truncated ? "（已截断）" : ""}
               </span>
-              <span className="batch-size">{it.size != null ? bytes(it.size) : "--"}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      <div className="field">
-        <div className="input-group">
-          <input className="input" value={dir} onChange={(e) => setDir(e.target.value)} />
-          <button
-            className="btn glass"
-            onClick={async () => {
-              const d = await pickDirectory(dir);
-              if (d) setDir(d);
-            }}
-          >
-            <FolderOpen size={15} /> 浏览
+            </div>
+          </div>
+          <CaptureControls />
+          <button className="icon-btn ghost" onClick={close} aria-label="取消">
+            <X size={17} />
           </button>
         </div>
-        <label className="batch-folder small muted">
-          <Switch checked={newFolder} onChange={setNewFolder} />
-          新建文件夹「{safeSegment(batch.title)}」，保留子目录结构
-        </label>
+
+        <div className="batch-list">
+          <label className="batch-row head">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              ref={(el) => {
+                if (el) el.indeterminate = selected.size > 0 && !allSelected;
+              }}
+              onChange={() => setSelected(allSelected ? new Set() : new Set(batch.items.map((_, i) => i)))}
+            />
+            <span className="batch-name">全选</span>
+            <span className="batch-size">大小</span>
+          </label>
+          <div className="batch-scroll">
+            {batch.items.map((it, i) => (
+              <label key={i} className={`batch-row ${selected.has(i) ? "" : "off"}`}>
+                <input type="checkbox" checked={selected.has(i)} onChange={() => toggle(i)} />
+                <FileIcon name={it.name} size={22} />
+                <span className="batch-name" title={it.dir ? `${it.dir}/${it.name}` : it.name}>
+                  {it.dir && <span className="batch-dir">{it.dir}/</span>}
+                  {it.name}
+                </span>
+                <span className="batch-size">{it.size != null ? bytes(it.size) : "--"}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <div className="input-group">
+            <input className="input" value={dir} onChange={(e) => setDir(e.target.value)} />
+            <button
+              className="btn glass"
+              onClick={async () => {
+                const d = await pickDirectory(dir);
+                if (d) setDir(d);
+              }}
+            >
+              <FolderOpen size={15} /> 浏览
+            </button>
+          </div>
+          <label className="batch-folder small muted">
+            <Switch checked={newFolder} onChange={setNewFolder} />
+            <span className="ellipsis" title={safeSegment(batch.title)}>
+              新建文件夹「{safeSegment(batch.title)}」，保留子目录结构
+            </span>
+          </label>
+        </div>
       </div>
 
       <div className="cap-foot">

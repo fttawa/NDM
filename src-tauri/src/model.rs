@@ -70,6 +70,18 @@ pub struct Task {
     pub resume_after_update: bool,
 }
 
+impl Task {
+    /// 旧版本并发保存可能将刚启动的任务记成零字节。仍有分段进度时必须走续传校验。
+    pub fn restore_segment_progress(&mut self) {
+        if self.resumable && self.downloaded == 0 && !self.hls && self.torrent.is_none() {
+            self.downloaded = self
+                .segments
+                .iter()
+                .fold(0u64, |n, s| n.saturating_add(s.pos.saturating_sub(s.start)));
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HttpIdentity {

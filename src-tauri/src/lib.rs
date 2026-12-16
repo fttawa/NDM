@@ -15,6 +15,7 @@ mod rss;
 mod schedule;
 mod startup;
 mod storage;
+mod system_proxy;
 mod telemetry;
 mod torrent;
 mod updater;
@@ -26,6 +27,28 @@ use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager as _, RunEvent, WindowEvent};
+
+/// WebView2 默认把系统文字放大也计入渲染比例，导致网页视口小于 Tauri 的逻辑窗口。
+/// 主窗口和下载小窗统一跟随所在屏幕的 DPI，旧运行时保留默认行为。
+#[cfg(windows)]
+fn apply_display_scale(webview: &tauri::Webview, scale: f64) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+    use windows_core::Interface;
+
+    let _ = webview.with_webview(move |view| {
+        let Ok(controller) = view.controller().cast::<ICoreWebView2Controller3>() else {
+            return;
+        };
+        // SAFETY: with_webview 在 WebView2 控制器所属的 UI 线程执行。
+        unsafe {
+            if controller.SetShouldDetectMonitorScaleChanges(false).is_ok()
+                && controller.SetRasterizationScale(scale).is_err()
+            {
+                let _ = controller.SetShouldDetectMonitorScaleChanges(true);
+            }
+        }
+    });
+}
 
 pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -87,6 +110,16 @@ pub fn run() {
     }
     let background = std::env::args().any(|arg| arg == "--background");
     let mut builder = tauri::Builder::default();
+    #[cfg(windows)]
+    {
+        builder = builder.on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                if let Ok(scale) = webview.window().scale_factor() {
+                    apply_display_scale(webview, scale);
+                }
+            }
+        });
+    }
     // 指定独立数据目录（测试实例）时不做单实例限制
     if std::env::var_os("NDM_DATA_DIR").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -133,6 +166,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            #[cfg(windows)]
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(view) = window.get_webview_window(window.label()) {
+                    apply_display_scale(view.as_ref(), *scale_factor);
+                }
+            }
             WindowEvent::Destroyed if capture::is_capture_window(window.label()) => {
                 capture::cleanup_window(window)
             }

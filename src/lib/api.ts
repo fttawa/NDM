@@ -386,7 +386,7 @@ export async function writeClipboard(text: string) {
 }
 
 /**
- * 以缓动动画调整当前窗口高度（保持顶部位置不变，向下展开）。
+ * 以缓动动画向下展开当前窗口，桌面端会避开任务栏。
  * 浏览器预览中通过 CSS 变量 --cap-h 模拟。
  */
 export async function animateWindowHeight(to: number, duration = 220) {

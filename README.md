@@ -36,7 +36,7 @@ NDM 是一个基于 Tauri 2 + Rust 的多线程下载管理器，目标是成为
 | **浏览器接管** | Chrome / Edge 扩展在「另存为」弹出前拦截下载，连同 Cookie、Referer、UA 一起转交 |
 | **Aria2 RPC** | 网页或脚本通过本机端口和密钥，把链接、磁力或种子直接送入 NDM 队列 |
 | **RSS / Atom 订阅** | 按关键词或正则表达式自动追更，支持手动勾选、按源设置目录和持久去重 |
-| **IDM 式小卡片** | 置顶可选并记住选择，支持最小化；点击「开始下载」原地展开为进度窗口 |
+| **IDM 式小卡片** | 跟随屏幕缩放，支持置顶和最小化。内容过高时可以滚动，底部下载按钮保持可见 |
 | **下载历史视图** | 卡片 / 紧凑列表、百分比开关，按时间、名称、类型或大小排序，按日期、类型或状态分组 |
 | **计划任务** | 定时开始、每日允许下载时段，以及本次全部完成后的关机 / 睡眠 |
 | **OpenList / AList** | 一键爬取当前文件夹（可含子文件夹），勾选后批量下载，保留目录结构与真实文件名 |
@@ -49,6 +49,12 @@ NDM 是一个基于 Tauri 2 + Rust 的多线程下载管理器，目标是成为
 ## 📦 安装
 
 前往 [Releases](https://github.com/fttawa/NDM/releases) 下载 `NDM_x.y.z_x64-setup.exe` 安装即可（Windows 10 / 11，需要 WebView2，系统一般已自带）。
+
+## 局域网下载
+
+可以用 HTTP(S) 链接下载设备日志、配置和 NAS 文件。设备忽略分段请求并直接返回完整文件时，NDM 会沿用这次响应。设备拒绝分段请求时，NDM 会尝试一次普通下载。续传时如果文件标识或分段能力发生变化，已有进度会保留。
+
+代理设为「跟随系统」时，NDM 会直连本机、私有 IP、链路本地地址、单段主机名（如 `nas`）和 `.local` 域名。使用自定义代理时，局域网请求也经过该代理。HTTPS 下载仍需设备提供受信任的证书。
 
 ## 🧩 浏览器扩展
 
@@ -127,7 +133,7 @@ pnpm tauri dev
 
 测试前先运行 `pnpm build:bt-helper`。随后运行 `cargo test`（在 `src-tauri/` 下，下载引擎与 BT 元数据 / 路径校验）、`node scripts/test-bt-engine.mjs`（原生内核的 BTv1 / BTv2 / 混合种子本机传输测试）、`node extension/rules.test.mjs`（扩展拦截规则）。
 
-验证 Aria2 RPC 与 RSS 联动可运行 `pnpm tauri build --debug --no-bundle`，再用 Node.js 22.13 及以上版本运行 `node scripts/test-integrations.mjs`。也可将完整安装目录中的 `ndm.exe` 路径作为参数传入。测试使用独立临时目录、本地 HTTP 服务和合成种子，覆盖脚本入队、文件内容、规则过滤、重试和跨进程去重。
+验证 Aria2 RPC、HTTP 设备导出与 RSS 联动可运行 `pnpm tauri build --debug --no-bundle`，再用 Node.js 22.13 及以上版本运行 `node scripts/test-integrations.mjs`。也可将完整安装目录中的 `ndm.exe` 路径作为参数传入。测试使用独立临时目录、本地 HTTP 服务和合成种子，覆盖脚本入队、分段请求断开后的回退、文件内容、规则过滤、重试和跨进程去重。
 
 ### 打包
 

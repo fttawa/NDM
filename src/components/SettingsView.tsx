@@ -232,7 +232,7 @@ export function SettingsView() {
           )}
           <div className="set-row">
             <span className={`small ${testResult ? (testResult.ok ? "ok" : "err") : "muted"}`}>
-              {testResult ? testResult.msg : customPending || settings.proxyMode === "custom" ? "支持 http / https / socks5，可带用户名密码" : settings.proxyMode === "system" ? "使用 Windows 系统代理与环境变量" : settings.proxyMode === "none" ? "所有请求直连" : ""}
+              {testResult ? testResult.msg : customPending || settings.proxyMode === "custom" ? "支持 http / https / socks5，可带用户名密码" : settings.proxyMode === "system" ? "使用系统代理与环境变量，本机和局域网设备直连" : settings.proxyMode === "none" ? "所有请求直连" : ""}
             </span>
             <button
               className="btn glass"

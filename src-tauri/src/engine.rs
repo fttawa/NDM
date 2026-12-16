@@ -6,8 +6,8 @@ use crate::util;
 use futures_util::StreamExt;
 use parking_lot::Mutex;
 use reqwest::header::{
-    ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_RANGE, CONTENT_TYPE, ETAG,
-    IF_RANGE, LAST_MODIFIED, RANGE,
+    ACCEPT_ENCODING, CONTENT_DISPOSITION, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE,
+    LAST_MODIFIED, RANGE,
 };
 use reqwest::StatusCode;
 use std::fs::{File, OpenOptions};
@@ -411,10 +411,17 @@ impl Source {
 
 struct ProbeInfo {
     total: Option<u64>,
-    resumable: bool,
     file_name: Option<String>,
     mime: Option<String>,
     identity: HttpIdentity,
+    // 设备导出的链接可能只能读取一次。完整响应直接交给单流写入，不重复 GET。
+    response: reqwest::Response,
+}
+
+impl ProbeInfo {
+    fn resumable(&self) -> bool {
+        self.response.status() == StatusCode::PARTIAL_CONTENT
+    }
 }
 
 fn parse_content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
@@ -429,48 +436,122 @@ fn parse_content_range(value: &str) -> Option<(u64, u64, Option<u64>)> {
     if end < start {
         return None;
     }
-    let total = (total != "*").then(|| total.parse().ok()).flatten();
+    let total = match total {
+        "*" => None,
+        value => Some(value.parse().ok()?),
+    };
+    if total.is_some_and(|len| end >= len) {
+        return None;
+    }
     Some((start, end, total))
+}
+
+fn response_range(resp: &reqwest::Response) -> Option<(u64, u64, Option<u64>)> {
+    let range = parse_content_range(resp.headers().get(CONTENT_RANGE)?.to_str().ok()?)?;
+    let len = (range.1 - range.0).checked_add(1)?;
+    resp.content_length()
+        .is_none_or(|n| n == len)
+        .then_some(range)
+}
+
+/// 一些设备收到 Range 直接断开，不返回 HTTP 状态。连接、TLS 或超时错误不走此回退。
+fn closed_before_headers(error: &reqwest::Error) -> bool {
+    use std::io::ErrorKind;
+
+    if !error.is_request() || error.is_connect() || error.is_timeout() {
+        return false;
+    }
+    let mut cause = std::error::Error::source(error);
+    while let Some(err) = cause {
+        if err
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(hyper::Error::is_incomplete_message)
+            || err.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::UnexpectedEof
+                )
+            })
+        {
+            return true;
+        }
+        cause = err.source();
+    }
+    false
 }
 
 async fn probe(
     client: &reqwest::Client,
     src: &Source,
     rt: &ActiveRt,
+    force_single: bool,
 ) -> Result<ProbeInfo, DlError> {
-    let t0 = Instant::now();
-    let req = src.get(client).header(RANGE, "bytes=0-").send();
-    let resp = tokio::select! {
-        r = req => r?,
-        _ = rt.cancel.cancelled() => return Err(DlError::Cancelled),
+    let mut ranged = !force_single;
+    let (resp, total) = loop {
+        let mut req = src.get(client);
+        if ranged {
+            req = req.header(RANGE, "bytes=0-");
+        }
+        let t0 = Instant::now();
+        let resp = tokio::select! {
+            biased;
+            _ = rt.cancel.cancelled() => return Err(DlError::Cancelled),
+            r = req.send() => match r {
+                Err(e) if ranged && closed_before_headers(&e) => {
+                    ranged = false;
+                    continue;
+                }
+                result => result?,
+            },
+        };
+        rt.record_latency(t0.elapsed());
+        match resp.status() {
+            // 有些设备拒绝 Range，空文件也可能返回 416。只补发一次普通 GET。
+            StatusCode::BAD_REQUEST
+            | StatusCode::RANGE_NOT_SATISFIABLE
+            | StatusCode::NOT_IMPLEMENTED
+                if ranged => {}
+            StatusCode::PARTIAL_CONTENT => {
+                if !ranged {
+                    return Err(DlError::Other("普通下载请求只返回了部分文件".into()));
+                }
+                if let Some((0, _, Some(total))) = response_range(&resp) {
+                    break (resp, Some(total));
+                }
+                // 缺少可信的总大小，不能把这段响应保存成完整文件。
+            }
+            status if status.is_success() => {
+                // 即便声明 Accept-Ranges，实际返回 200 也表示此次请求未分段。
+                if !resp.headers().contains_key(CONTENT_RANGE) {
+                    let total = resp.content_length();
+                    break (resp, total);
+                }
+                // 非标准设备可能用 200 返回部分内容，必须确认从头到尾覆盖完整文件。
+                if let Some((0, end, Some(total))) = response_range(&resp) {
+                    if end + 1 == total {
+                        break (resp, Some(total));
+                    }
+                }
+                if !ranged {
+                    return Err(DlError::Other("服务器返回的文件范围不完整".into()));
+                }
+            }
+            status => {
+                return Err(DlError::Other(format!(
+                    "服务器返回 HTTP {}",
+                    status.as_u16()
+                )))
+            }
+        }
+        ranged = false;
     };
-    rt.record_latency(t0.elapsed());
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(DlError::Other(format!(
-            "服务器返回 HTTP {}",
-            status.as_u16()
-        )));
-    }
     let headers = resp.headers();
     let header_str = |k| {
         headers.get(k).map(|v: &reqwest::header::HeaderValue| {
             String::from_utf8_lossy(v.as_bytes()).to_string()
         })
-    };
-
-    let (total, resumable) = if status == StatusCode::PARTIAL_CONTENT {
-        // Content-Range: bytes 0-999/1000
-        match header_str(CONTENT_RANGE).and_then(|v| parse_content_range(&v)) {
-            Some((0, _, total)) => (total, total.is_some()),
-            _ => (None, false),
-        }
-    } else {
-        let accept = header_str(ACCEPT_RANGES)
-            .map(|v| v.eq_ignore_ascii_case("bytes"))
-            .unwrap_or(false);
-        let total = resp.content_length();
-        (total, accept && total.is_some())
     };
 
     let file_name = header_str(CONTENT_DISPOSITION)
@@ -480,13 +561,13 @@ async fn probe(
         header_str(CONTENT_TYPE).map(|v| v.split(';').next().unwrap_or("").trim().to_string());
     Ok(ProbeInfo {
         total,
-        resumable,
         file_name,
         mime,
         identity: HttpIdentity {
             etag: header_str(ETAG),
             last_modified: header_str(LAST_MODIFIED),
         },
+        response: resp,
     })
 }
 
@@ -540,13 +621,13 @@ pub async fn refresh_link(
     }
     let info = tokio::time::timeout(
         Duration::from_secs(20),
-        probe(client, &Source::from_task(&task), &ActiveRt::new()),
+        probe(client, &Source::from_task(&task), &ActiveRt::new(), false),
     )
     .await
     .map_err(|_| "新链接验证超时，原任务未修改".to_string())?
     .map_err(|e| format!("新链接验证失败：{e}"))?;
     if !restart && original.downloaded > 0 {
-        if !original.resumable || original.segments.is_empty() || !info.resumable {
+        if !original.resumable || original.segments.is_empty() || !info.resumable() {
             return Err("新旧任务不支持分段续传；可勾选从头下载，原任务尚未修改".into());
         }
         if original.total.is_none() || info.total != original.total {
@@ -602,48 +683,28 @@ pub async fn run(mgr: Arc<Manager>, id: String, rt: Arc<ActiveRt>) -> Result<(),
 async fn run_once(mgr: &Arc<Manager>, id: &str, rt: &Arc<ActiveRt>) -> Result<(), DlError> {
     let client = mgr.client();
     let mut task = mgr.task(id).ok_or(DlError::Cancelled)?;
-    rt.single.store(task.downloaded, Ordering::Release);
     let dir = PathBuf::from(&task.save_dir);
     std::fs::create_dir_all(&dir)?;
 
     // 恢复任务也重新探测一次，避免服务器文件或 Range 能力发生变化后继续写旧分段。
-    let mut probed = None;
-    if task.resumable && !task.segments.is_empty() {
-        let info = probe(&client, &Source::from_task(&task), rt).await?;
-        if task.downloaded > 0
-            && task.http_identity.validator().is_some()
-            && (info.total != task.total || !task.http_identity.matches(&info.identity))
+    let info = probe(&client, &Source::from_task(&task), rt, task.force_single).await?;
+    if rt.cancel.is_cancelled() {
+        return Err(DlError::Cancelled);
+    }
+    if task.resumable && !task.segments.is_empty() && task.downloaded > 0 {
+        if !info.resumable()
+            || info.total != task.total
+            || (task.http_identity.validator().is_some()
+                && !task.http_identity.matches(&info.identity))
         {
             return Err(DlError::Other(
-                "服务器文件已变化，已保留原有进度；请更新链接或重新下载".into(),
+                "服务器文件或分段能力已变化，已保留原有进度；请更新链接或重新下载".into(),
             ));
         }
-        if info.resumable && info.total == task.total {
-            probed = Some(info);
-        } else {
-            task.resumable = false;
-            task.segments.clear();
-            task.downloaded = 0;
-            mgr.update_task(id, |t| {
-                t.resumable = false;
-                t.segments.clear();
-                t.downloaded = 0;
-            });
-            probed = Some(info);
-        }
-    }
-
-    // 没有可续传的进度时重新探测
-    if !task.resumable || task.segments.is_empty() {
-        let info = match probed {
-            Some(info) => info,
-            None => probe(&client, &Source::from_task(&task), rt).await?,
-        };
+    } else {
+        task.resumable = info.resumable();
         if !task.name_locked {
-            let raw = info
-                .file_name
-                .clone()
-                .unwrap_or_else(|| task.file_name.clone());
+            let raw = info.file_name.unwrap_or_else(|| task.file_name.clone());
             let clean = util::sanitize(&raw);
             task.file_name = mgr.reserve_task_name(id, &task.save_dir, &clean);
             task.name_locked = true;
@@ -651,7 +712,6 @@ async fn run_once(mgr: &Arc<Manager>, id: &str, rt: &Arc<ActiveRt>) -> Result<()
         task.total = info.total;
         task.mime = info.mime;
         task.http_identity = info.identity;
-        task.resumable = info.resumable && !task.force_single;
         task.segments = match (task.resumable, task.total) {
             (true, Some(total)) if total > 0 => plan_segments(total, task.connections),
             _ => Vec::new(),
@@ -676,9 +736,9 @@ async fn run_once(mgr: &Arc<Manager>, id: &str, rt: &Arc<ActiveRt>) -> Result<()
     if task.total == Some(0) {
         File::create(&part)?;
     } else if task.resumable {
-        segmented(mgr, &task, &part, rt).await?;
+        segmented(mgr, &task, &part, rt, info.response).await?;
     } else {
-        single(mgr, &task, &part, rt).await?;
+        single(mgr, &task, &part, rt, info.response).await?;
     }
 
     finalize(mgr, id, &dir, &part, &task.file_name)
@@ -707,6 +767,7 @@ async fn segmented(
     task: &crate::model::Task,
     part: &Path,
     rt: &Arc<ActiveRt>,
+    probe_response: reqwest::Response,
 ) -> Result<(), DlError> {
     let total = task.total.unwrap_or(0);
     let existed = part.exists();
@@ -739,10 +800,24 @@ async fn segmented(
 
     let worker_cancel = rt.cancel.child_token();
     let src = Source::from_task(task);
-    let target = task.connections.max(1);
+    // 首次 206 若已从头覆盖整个文件，直接用它写第一段。续传仍由各段发送 If-Range。
+    let mut first = if task.downloaded == 0
+        && response_range(&probe_response) == Some((0, total - 1, Some(total)))
+    {
+        rt.take_segment().map(|seg| (seg, probe_response))
+    } else {
+        drop(probe_response);
+        None
+    };
+    // 本就只规划了一段的小文件不再启动额外连接拆段，避免重复使用一次性链接。
+    let target = if first.is_some() && segments.len() == 1 {
+        1
+    } else {
+        task.connections.max(1)
+    };
     rt.target.store(target, Ordering::Release);
     let mut set = JoinSet::new();
-    let spawn = |set: &mut JoinSet<Result<(), DlError>>| {
+    let mut spawn = |set: &mut JoinSet<Result<(), DlError>>| {
         rt.workers.fetch_add(1, Ordering::AcqRel);
         set.spawn(worker(
             mgr.clone(),
@@ -750,6 +825,7 @@ async fn segmented(
             file.clone(),
             rt.clone(),
             worker_cancel.clone(),
+            first.take(),
         ));
     };
     for _ in 0..target {
@@ -811,6 +887,11 @@ async fn segmented(
         return Err(DlError::Cancelled);
     }
     if no_range {
+        if task.downloaded > 0 {
+            return Err(DlError::Other(
+                "服务器不再支持分段下载，已保留原有进度；请更新链接或重新下载".into(),
+            ));
+        }
         return Err(DlError::NoRange);
     }
     let done = rt.segs.lock().iter().all(|s| s.is_done());
@@ -827,6 +908,7 @@ async fn worker(
     file: Arc<File>,
     rt: Arc<ActiveRt>,
     cancel: CancellationToken,
+    mut first: Option<(Arc<SegRt>, reqwest::Response)>,
 ) -> Result<(), DlError> {
     let client = mgr.client();
     let mut guard = WorkerGuard {
@@ -838,18 +920,26 @@ async fn worker(
             return Err(DlError::Cancelled);
         }
         // 连接数高于常规值（超频补上的连接已就位）时，传完当前分段就退出
-        if rt.retire() {
+        if first.is_none() && rt.retire() {
             guard.retired = true;
             return Ok(());
         }
-        let Some(seg) = rt.take_segment() else {
-            return Ok(());
+        let (seg, mut response) = match first.take() {
+            Some((seg, response)) => (seg, Some(response)),
+            None => match rt.take_segment() {
+                Some(seg) => (seg, None),
+                None => return Ok(()),
+            },
         };
         let mut attempt = 0u32;
         loop {
             let res = {
                 let _guard = ConnGuard::new(&rt.conns);
-                fetch_segment(&mgr.limiter, &client, &src, &file, &rt, &seg, &cancel).await
+                if let Some(resp) = response.take() {
+                    write_segment(&mgr.limiter, resp, &file, &rt, &seg, &cancel).await
+                } else {
+                    fetch_segment(&mgr.limiter, &client, &src, &file, &rt, &seg, &cancel).await
+                }
             };
             match res {
                 Ok(()) => break,
@@ -911,11 +1001,7 @@ async fn fetch_segment(
             status.as_u16()
         )));
     } else {
-        let range = resp
-            .headers()
-            .get(CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_content_range)
+        let range = response_range(&resp)
             .ok_or_else(|| DlError::Other("服务器返回无效的 Content-Range".into()))?;
         if range.0 != pos || range.1 > end || range.2 != src.total {
             return Err(DlError::Other(
@@ -930,11 +1016,22 @@ async fn fetch_segment(
         }
     }
 
+    write_segment(limiter, resp, file, rt, seg, cancel).await
+}
+
+async fn write_segment(
+    limiter: &crate::limiter::Limiter,
+    resp: reqwest::Response,
+    file: &File,
+    rt: &ActiveRt,
+    seg: &SegRt,
+    cancel: &CancellationToken,
+) -> Result<(), DlError> {
     let _streaming = StreamGuard::new(rt, seg);
     let mut stream = resp.bytes_stream();
     // 分段速度采样，用于预判何时传完
     let mut sample_t = Instant::now();
-    let mut sample_pos = pos;
+    let mut sample_pos = seg.pos.load(Ordering::Acquire);
     loop {
         let next = tokio::select! {
             c = stream.next() => c,
@@ -973,7 +1070,7 @@ async fn fetch_segment(
         let allowed = (chunk.len() as u64).min(end - pos + 1) as usize;
         util::write_at(file, &chunk[..allowed], pos)?;
         seg.pos.store(pos + allowed as u64, Ordering::Release);
-        if allowed < chunk.len() {
+        if seg.is_done() {
             return Ok(());
         }
     }
@@ -989,23 +1086,12 @@ async fn single(
     task: &crate::model::Task,
     part: &Path,
     rt: &Arc<ActiveRt>,
+    resp: reqwest::Response,
 ) -> Result<(), DlError> {
-    let client = mgr.client();
     rt.segmented.store(false, Ordering::Release);
     rt.single.store(0, Ordering::Release);
     let _guard = ConnGuard::new(&rt.conns);
 
-    let req = Source::from_task(task).get(&client).send();
-    let resp = tokio::select! {
-        r = req => r?,
-        _ = rt.cancel.cancelled() => return Err(DlError::Cancelled),
-    };
-    if !resp.status().is_success() {
-        return Err(DlError::Other(format!(
-            "服务器返回 HTTP {}",
-            resp.status().as_u16()
-        )));
-    }
     let mut writer = std::io::BufWriter::with_capacity(512 * 1024, File::create(part)?);
     let mut stream = resp.bytes_stream();
     let mut written = 0u64;
@@ -1055,6 +1141,22 @@ mod tests {
         })).unwrap()
     }
 
+    #[test]
+    fn zero_download_counter_does_not_discard_saved_segments() {
+        let mut task = partial_task("http://nas/file");
+        task.downloaded = 0;
+        task.segments[0].end = 9;
+        task.segments.push(Segment {
+            start: 10,
+            end: 15,
+            pos: 13,
+        });
+        task.restore_segment_progress();
+        assert_eq!(task.downloaded, 11);
+        task.restore_segment_progress();
+        assert_eq!(task.downloaded, 11);
+    }
+
     fn test_response(request: tiny_http::Request, total: u64, etag: Option<&str>, range: bool) {
         let mut response = tiny_http::Response::from_data(vec![0; total as usize]);
         if range {
@@ -1070,6 +1172,104 @@ mod tests {
             response = response.with_header(tiny_http::Header::from_bytes("ETag", etag).unwrap());
         }
         request.respond(response).unwrap();
+    }
+
+    /// 模拟设备导出接口。每次导出只允许一次成功响应，重试时必须去掉 Range。
+    async fn device_probe(
+        force_single: bool,
+        replies: Vec<(u16, Option<&'static str>)>,
+    ) -> Result<ProbeInfo, DlError> {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/export", server.server_addr());
+        let worker = std::thread::spawn(move || {
+            for (index, (status, content_range)) in replies.into_iter().enumerate() {
+                let req = server
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap();
+                let range = req.headers().iter().find(|h| h.field.equiv("Range"));
+                assert_eq!(
+                    range.map(|h| h.value.as_str()),
+                    (!force_single && index == 0).then_some("bytes=0-")
+                );
+                assert!(req
+                    .headers()
+                    .iter()
+                    .any(|h| h.field.equiv("User-Agent") && h.value.as_str() == "NDM-Test"));
+                let mut reply = tiny_http::Response::from_data(b"logs".to_vec())
+                    .with_status_code(status)
+                    .with_header(tiny_http::Header::from_bytes("Accept-Ranges", "bytes").unwrap())
+                    .with_header(tiny_http::Header::from_bytes("ETag", "\"config\"").unwrap());
+                if let Some(value) = content_range {
+                    reply = reply.with_header(
+                        tiny_http::Header::from_bytes("Content-Range", value).unwrap(),
+                    );
+                }
+                req.respond(reply).unwrap();
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let src = Source::from_task(&partial_task(&url));
+        let result = probe(&client, &src, &ActiveRt::new(), force_single).await;
+        worker.join().unwrap();
+        result
+    }
+
+    #[tokio::test]
+    async fn device_exports_reuse_full_body_even_if_ranges_are_advertised() {
+        for status in [200, 400, 416, 501] {
+            let mut replies = vec![(status, None)];
+            if status != 200 {
+                replies.push((200, None));
+            }
+            let info = device_probe(false, replies).await.unwrap();
+            assert!(!info.resumable());
+            assert_eq!(info.total, Some(4));
+            assert_eq!(info.identity.validator(), Some("\"config\""));
+            assert_eq!(info.response.bytes().await.unwrap().as_ref(), b"logs");
+        }
+        let info = device_probe(true, vec![(200, None)]).await.unwrap();
+        assert!(!info.resumable());
+        for status in [401, 403, 404, 500] {
+            let err = device_probe(false, vec![(status, None)])
+                .await
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains(&format!("HTTP {status}")));
+        }
+        let err = device_probe(false, vec![(416, None), (416, None)])
+            .await
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("HTTP 416"));
+    }
+
+    #[tokio::test]
+    async fn only_valid_ranges_enable_resume_and_partial_get_is_never_a_full_file() {
+        let info = device_probe(false, vec![(206, Some("bytes 0-3/12"))])
+            .await
+            .unwrap();
+        assert!(info.resumable());
+        assert_eq!(info.total, Some(12));
+        for range in [
+            None,
+            Some("bytes 0-3/*"),
+            Some("bytes 1-4/12"),
+            Some("bytes 0-7/12"),
+        ] {
+            let info = device_probe(false, vec![(206, range), (200, None)])
+                .await
+                .unwrap();
+            assert!(!info.resumable());
+            assert_eq!(info.total, Some(4));
+        }
+        for status in [200, 206] {
+            assert!(
+                device_probe(false, vec![(400, None), (status, Some("bytes 0-3/12"))])
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[tokio::test]
@@ -1248,6 +1448,9 @@ mod tests {
         );
         assert_eq!(parse_content_range("items 0-99/1000"), None);
         assert_eq!(parse_content_range("bytes 99-0/1000"), None);
+        assert_eq!(parse_content_range("bytes 0-0/0"), None);
+        assert_eq!(parse_content_range("bytes 0-10/10"), None);
+        assert_eq!(parse_content_range("bytes 0-10/invalid"), None);
     }
 
     #[test]

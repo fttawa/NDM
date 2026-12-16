@@ -129,88 +129,90 @@ export function AddTaskModal() {
 
   return (
     <Modal open={open} onClose={close}>
-      <div className="modal-head">
-        <div className="modal-icon">{captured ? <Globe size={18} /> : <Link2 size={18} />}</div>
-        <div>
-          <h2>{captured ? "来自浏览器的下载" : "新建下载任务"}</h2>
-          <p className="muted ellipsis">
-            {captured
-              ? [hostOf(prefill.referrer || prefill.text), prefill.fileSize ? bytes(prefill.fileSize) : null].filter(Boolean).join(" · ")
-              : "粘贴下载链接、磁力链接，或打开种子文件"}
-          </p>
-        </div>
-        <button className="icon-btn ghost" onClick={close} aria-label="关闭">
-          <X size={18} />
-        </button>
-      </div>
-
-      {!captured && <div className="field">
-        <button className="btn glass" disabled={busy} onClick={async () => {
-          try { const path = await pickTorrentFile(); if (path) { setTorrentPath(path); setText(""); setName(""); } }
-          catch (error) { showToast(String(error)); }
-        }}><FolderOpen size={15} /> 打开种子文件</button>
-        {torrentPath && <div className="set-row"><span className="muted small ellipsis" title={torrentPath}>{torrentPath.split(/[\\/]/).pop()}</span><button className="icon-btn ghost" aria-label="移除种子文件" onClick={() => setTorrentPath("")}><X size={14} /></button></div>}
-      </div>}
-      {!torrentPath && <div className="field">
-        <textarea
-          ref={ref}
-          className="input mono"
-          rows={captured ? 2 : 5}
-          placeholder={"https://example.com/file.zip\nmagnet:?xt=urn:btih:…"}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) submit();
-          }}
-        />
-        <div className="field-hint">{urls.length ? `识别到 ${urls.length} 个链接` : "未识别到链接"}</div>
-      </div>}
-
-      {btMode && <p className="muted small field">BT 内容保存到独立文件夹，支持分片校验和续传，完成后自动停止做种。可在 BT 配置中设置 SOCKS5 代理。</p>}
-      {!btMode && urls.length === 1 && <div className="field hls-options">
-        <label className="set-row"><span>HLS / m3u8 视频</span>{autoHls ? <span className="pill">已识别</span> : <Switch checked={hlsMode} onChange={setHls} />}</label>
-        {hlsMode && <>
-          <div className="set-row"><span className="muted small">默认选择最高可用清晰度</span><button className="btn glass" disabled={inspecting || busy} onClick={inspect}>{inspecting ? "解析中…" : "解析清晰度"}</button></div>
-          {hlsError && <p className="err small" role="alert">{hlsError}</p>}
-          {!!hlsInfo?.variants.length && <select className="input" aria-label="视频清晰度" value={hlsVariant} onChange={event => setHlsVariant(event.target.value)}>
-            <option value="">自动选择最高可用清晰度</option>
-            {hlsInfo.variants.map((variant, index) => <option key={`${index}-${variant.url}`} value={variant.url} disabled={!variant.supported}>{variant.label}</option>)}
-          </select>}
-          {hlsInfo && !hlsInfo.variants.length && <span className="muted small">{hlsInfo.segments} 个分片 · {Math.round(hlsInfo.duration)} 秒 · 保存为 {hlsInfo.format?.toUpperCase()}</span>}
-          <p className="muted small">支持未加密点播流，按顺序合并为 TS 或 MP4。暂停后重新开始；直播、加密与独立音视频轨暂不支持。</p>
-        </>}
-      </div>}
-
-      <div className="field-grid">
-        <div className="field span-2">
-          <label>保存到</label>
-          <div className="input-group">
-            <input className="input" value={dir} onChange={(e) => setDir(e.target.value)} />
-            <button
-              className="btn glass"
-              onClick={async () => {
-                const d = await pickDirectory(dir);
-                if (d) setDir(d);
-              }}
-            >
-              <FolderOpen size={15} /> 浏览
-            </button>
+      <div className="add-task-body">
+        <div className="modal-head">
+          <div className="modal-icon">{captured ? <Globe size={18} /> : <Link2 size={18} />}</div>
+          <div>
+            <h2>{captured ? "来自浏览器的下载" : "新建下载任务"}</h2>
+            <p className="muted ellipsis">
+              {captured
+                ? [hostOf(prefill.referrer || prefill.text), prefill.fileSize ? bytes(prefill.fileSize) : null].filter(Boolean).join(" · ")
+                : "粘贴下载链接、磁力链接，或打开种子文件"}
+            </p>
           </div>
+          <button className="icon-btn ghost" onClick={close} aria-label="关闭">
+            <X size={18} />
+          </button>
         </div>
-        {urls.length <= 1 && (
-          <div className="field span-2">
-            <label>{btMode ? "任务文件夹名（可选）" : "文件名（可选）"}</label>
-            <input className="input" placeholder="留空则自动识别" value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
-        )}
-        {!hlsMode && !btMode && <div className="field">
-          <label>
-            连接数 <b>{conns}</b>
-          </label>
-          <Slider value={conns} min={1} max={32} onChange={setConns} />
+
+        {!captured && <div className="field">
+          <button className="btn glass" disabled={busy} onClick={async () => {
+            try { const path = await pickTorrentFile(); if (path) { setTorrentPath(path); setText(""); setName(""); } }
+            catch (error) { showToast(String(error)); }
+          }}><FolderOpen size={15} /> 打开种子文件</button>
+          {torrentPath && <div className="set-row"><span className="muted small ellipsis" title={torrentPath}>{torrentPath.split(/[\\/]/).pop()}</span><button className="icon-btn ghost" aria-label="移除种子文件" onClick={() => setTorrentPath("")}><X size={14} /></button></div>}
         </div>}
-        <label className="field"><span>开始方式</span><select className="input" value={scheduled ? "scheduled" : start ? "now" : "paused"} onChange={e => { setScheduled(e.target.value === "scheduled"); setStart(e.target.value !== "paused"); }}><option value="now">立即开始</option><option value="scheduled">定时开始</option><option value="paused">暂不开始</option></select></label>
-        {scheduled && <label className="field span-2"><span>计划开始时间</span><input className="input" type="datetime-local" required value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} /></label>}
+        {!torrentPath && <div className="field">
+          <textarea
+            ref={ref}
+            className="input mono"
+            rows={captured ? 2 : 5}
+            placeholder={"https://example.com/file.zip\nmagnet:?xt=urn:btih:…"}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) submit();
+            }}
+          />
+          <div className="field-hint">{urls.length ? `识别到 ${urls.length} 个链接` : "未识别到链接"}</div>
+        </div>}
+
+        {btMode && <p className="muted small field">BT 内容保存到独立文件夹，支持分片校验和续传，完成后自动停止做种。可在 BT 配置中设置 SOCKS5 代理。</p>}
+        {!btMode && urls.length === 1 && <div className="field hls-options">
+          <label className="set-row"><span>HLS / m3u8 视频</span>{autoHls ? <span className="pill">已识别</span> : <Switch checked={hlsMode} onChange={setHls} />}</label>
+          {hlsMode && <>
+            <div className="set-row"><span className="muted small">默认选择最高可用清晰度</span><button className="btn glass" disabled={inspecting || busy} onClick={inspect}>{inspecting ? "解析中…" : "解析清晰度"}</button></div>
+            {hlsError && <p className="err small" role="alert">{hlsError}</p>}
+            {!!hlsInfo?.variants.length && <select className="input" aria-label="视频清晰度" value={hlsVariant} onChange={event => setHlsVariant(event.target.value)}>
+              <option value="">自动选择最高可用清晰度</option>
+              {hlsInfo.variants.map((variant, index) => <option key={`${index}-${variant.url}`} value={variant.url} disabled={!variant.supported}>{variant.label}</option>)}
+            </select>}
+            {hlsInfo && !hlsInfo.variants.length && <span className="muted small">{hlsInfo.segments} 个分片 · {Math.round(hlsInfo.duration)} 秒 · 保存为 {hlsInfo.format?.toUpperCase()}</span>}
+            <p className="muted small">支持未加密点播流，按顺序合并为 TS 或 MP4。暂停后重新开始；直播、加密与独立音视频轨暂不支持。</p>
+          </>}
+        </div>}
+
+        <div className="field-grid">
+          <div className="field span-2">
+            <label>保存到</label>
+            <div className="input-group">
+              <input className="input" value={dir} onChange={(e) => setDir(e.target.value)} />
+              <button
+                className="btn glass"
+                onClick={async () => {
+                  const d = await pickDirectory(dir);
+                  if (d) setDir(d);
+                }}
+              >
+                <FolderOpen size={15} /> 浏览
+              </button>
+            </div>
+          </div>
+          {urls.length <= 1 && (
+            <div className="field span-2">
+              <label>{btMode ? "任务文件夹名（可选）" : "文件名（可选）"}</label>
+              <input className="input" placeholder="留空则自动识别" value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+          )}
+          {!hlsMode && !btMode && <div className="field">
+            <label>
+              连接数 <b>{conns}</b>
+            </label>
+            <Slider value={conns} min={1} max={32} onChange={setConns} />
+          </div>}
+          <label className="field"><span>开始方式</span><select className="input" value={scheduled ? "scheduled" : start ? "now" : "paused"} onChange={e => { setScheduled(e.target.value === "scheduled"); setStart(e.target.value !== "paused"); }}><option value="now">立即开始</option><option value="scheduled">定时开始</option><option value="paused">暂不开始</option></select></label>
+          {scheduled && <label className="field span-2"><span>计划开始时间</span><input className="input" type="datetime-local" required value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} /></label>}
+        </div>
       </div>
 
       <div className="modal-foot">

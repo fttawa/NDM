@@ -363,6 +363,9 @@ button {
   gap: 8px;
   align-items: center;
 }
+.input-group .input {
+  min-width: 0;
+}
 .input-group .btn {
   height: 38px;
 }
@@ -990,6 +993,27 @@ button {
   box-shadow: var(--overlay-shadow);
   animation: pop 0.25s cubic-bezier(0.2, 1.2, 0.4, 1);
 }
+/* 新建任务的表单可能比主窗口还高，单独滚动并保留关闭按钮和焦点环的空间。 */
+.add-task-body {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-height: 0;
+  margin: -12px;
+  padding: 12px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.add-task-body > *,
+.add-task-body + .modal-foot {
+  flex: none;
+}
+.add-task-body + .modal-foot {
+  flex-wrap: wrap;
+}
+.add-task-body .field-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 @keyframes pop {
   from {
     opacity: 0;
@@ -1280,13 +1304,13 @@ button {
 .release-heading { font-weight: 650; color: var(--text); }
 .release-bullet { display: flex; gap: 8px; margin: 5px 0; }
 .update-notes summary { cursor: pointer; font-size: 13px; }
-.update-notice { position: fixed; bottom: 20px; right: 20px; z-index: 90; display: flex; gap: 12px; align-items: center; max-width: 420px; padding: 14px 18px; border-radius: 12px; background: var(--tint-solid); font-size: 13px; }
+.update-notice { position: fixed; bottom: 20px; right: 20px; z-index: 30; display: flex; gap: 12px; align-items: center; max-width: 420px; padding: 14px 18px; border-radius: 12px; background: var(--tint-solid); font-size: 13px; }
 .update-notice p { margin: 5px 0 0; }
 .telemetry-notice { align-items: flex-start; max-width: 360px; }
 .telemetry-notice > svg { flex: none; margin-top: 2px; }
 .notice-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-/* 更新进度提示与询问同时出现时，更新进度在上层 */
-.telemetry-notice { z-index: 89; }
+/* 更新进度在询问上方，两者都留在模态框下方。 */
+.telemetry-notice { z-index: 29; }
 .about-logo img {
   width: 56px;
   height: 56px;
@@ -1344,8 +1368,26 @@ button {
   inset: auto;
   width: 460px;
   height: var(--cap-h, 268px);
+  max-width: 100vw;
+  max-height: 100vh;
   border-radius: 10px;
   backdrop-filter: blur(30px);
+}
+/* 小窗高度有限时仅滚动内容，让操作按钮始终留在视口内。 */
+.cap-body {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.cap-body > :not(.batch-list),
+.cap-foot {
+  flex: none;
+}
+.batch .cap-body {
+  flex: 1;
 }
 .cap-head {
   display: flex;
@@ -1380,6 +1422,19 @@ button {
   gap: 10px;
   font-size: 12px;
   color: var(--text-2);
+  white-space: nowrap;
+}
+.cap-meta > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cap-meta > :first-child {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.batch .cap-meta > :last-child {
+  flex-shrink: 0;
 }
 .cap-url {
   padding: 8px 10px;
@@ -1396,10 +1451,12 @@ button {
   margin-top: auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .cap-foot > span {
-  margin-right: auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1433,6 +1490,7 @@ button {
 }
 .cp-top {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   font-variant-numeric: tabular-nums;
@@ -1510,6 +1568,35 @@ button {
 .cap-progress .cap-foot {
   margin-top: 0;
 }
+@media (max-width: 380px), (max-height: 240px) {
+  .capture {
+    padding: 8px;
+    gap: 6px;
+  }
+  .cap-head,
+  .cap-meta,
+  .cap-foot,
+  .cap-progress {
+    gap: 6px;
+  }
+  :root .capture .cap-foot .btn {
+    padding-inline: 6px;
+  }
+  .cp-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 270px) {
+  .cap-head > .file-icon {
+    display: none;
+  }
+  .cap-foot {
+    gap: 4px;
+  }
+  :root .capture .cap-foot .btn {
+    padding-inline: 4px;
+  }
+}
 
 
 /* ============ 完成动画：横向细线从中间展开到满宽，再上下铺满，中间画对勾 ============ */
@@ -1581,7 +1668,7 @@ button {
 }
 .batch-list {
   flex: 1;
-  min-height: 0;
+  min-height: 110px;
   display: flex;
   flex-direction: column;
   border-radius: 12px;

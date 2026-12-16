@@ -27,6 +27,7 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'));
 let phase = 1;
 let child;
 let received = 0;
+const deviceRequests = [];
 let torrentRequests = 0;
 let lastFeedRequest = 0;
 
@@ -55,6 +56,12 @@ const server = createServer((req, res) => {
       return;
     }
     received++;
+    res.end(payload);
+  } else if (req.url === '/export') {
+    deviceRequests.push(req.headers.range);
+    if (req.headers.range) return req.socket.destroy();
+    res.setHeader('Content-Disposition', 'attachment; filename="device.log"');
+    res.setHeader('Accept-Ranges', 'bytes');
     res.end(payload);
   } else if (req.url === '/new.bin') {
     res.end(payload);
@@ -151,8 +158,14 @@ try {
       for (const response of result.slice(0, 3)) assert.match(response.result, /^[0-9a-f]{16}$/);
       assert.equal(result[3].error.message, 'Unauthorized');
       await until('RPC file', async () => (await rpc(call('aria2.tellStatus', result[0].result))).result.status === 'complete');
-      assert.ok(received > 0);
+      assert.equal(received, 1, 'a complete response must not consume a one-time download URL twice');
       assert.deepEqual(readFileSync(join(settings.downloadDir, 'FromWeb/sample.bin')), payload);
+      const device = await rpc(call('aria2.addUri', [`${base}/export`]));
+      assert.ok(device.result);
+      await until('device export', () => existsSync(join(settings.downloadDir, 'device.log')));
+      assert.deepEqual(deviceRequests, ['bytes=0-', undefined]);
+      assert.deepEqual(readFileSync(join(settings.downloadDir, 'device.log')), payload);
+      console.log('PASS  HTTP device export after a closed Range request, no duplicate GET');
       const multi = await rpc({ jsonrpc: '2.0', id: 1, method: 'system.multicall', params: [
         result.slice(1, 3).map(({result: gid}) => ({ methodName: 'aria2.tellStatus', params: [token, gid, ['status']] })),
       ] });
@@ -185,7 +198,7 @@ try {
     const db = new DatabaseSync(join(data, 'state.db'), { readOnly: true });
     const tasks = db.prepare('SELECT payload FROM tasks').all().map(row => JSON.parse(row.payload));
     db.close();
-    assert.equal(tasks.length, [0, 4, 3, 0][phase]);
+    assert.equal(tasks.length, [0, 5, 3, 0][phase]);
     if (phase === 2) {
       assert.ok(tasks.every(t => t.status === 'waiting'));
       assert.equal(tasks.find(t => t.url === `${base}/late.bin`).saveDir, join(temp, 'Series'));

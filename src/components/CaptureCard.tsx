@@ -114,47 +114,49 @@ export function CaptureCard({ id }: { id: string }) {
 
   return (
     <div className="capture" data-tauri-drag-region>
-      <div className="cap-head" data-tauri-drag-region>
-        <FileIcon name={name || cap.url} size={46} />
-        <div className="cap-title" data-tauri-drag-region>
-          <input
-            className="cap-name"
-            value={name}
-            spellCheck={false}
-            placeholder="自动识别文件名"
-            onChange={(e) => {
-              setName(e.target.value);
-              setNameEdited(true);
-            }}
-          />
-          <div className="cap-meta" data-tauri-drag-region>
-            <span>{cap.hls || /\.m3u8(?:\?|$)/i.test(cap.url) ? "HLS · 自动清晰度 · 暂停后重下" : cap.fileSize ? bytes(cap.fileSize) : "大小未知"}</span>
-            <span>{hostOf(cap.referrer) || hostOf(cap.url)}</span>
+      <div className="cap-body" data-tauri-drag-region>
+        <div className="cap-head" data-tauri-drag-region>
+          <FileIcon name={name || cap.url} size={46} />
+          <div className="cap-title" data-tauri-drag-region>
+            <input
+              className="cap-name"
+              value={name}
+              spellCheck={false}
+              placeholder="自动识别文件名"
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameEdited(true);
+              }}
+            />
+            <div className="cap-meta" data-tauri-drag-region>
+              <span>{cap.hls || /\.m3u8(?:\?|$)/i.test(cap.url) ? "HLS · 自动清晰度 · 暂停后重下" : cap.fileSize ? bytes(cap.fileSize) : "大小未知"}</span>
+              <span>{hostOf(cap.referrer) || hostOf(cap.url)}</span>
+            </div>
           </div>
-        </div>
-        <CaptureControls />
-        <button className="icon-btn ghost" onClick={close} aria-label="取消">
-          <X size={17} />
-        </button>
-      </div>
-
-      <div className="cap-url mono" title={cap.url}>
-        {cap.url}
-      </div>
-
-      <div className="field">
-        <label>保存到</label>
-        <div className="input-group">
-          <input className="input" value={dir} onChange={(e) => setDir(e.target.value)} />
-          <button
-            className="btn glass"
-            onClick={async () => {
-              const d = await pickDirectory(dir);
-              if (d) setDir(d);
-            }}
-          >
-            <FolderOpen size={15} /> 浏览
+          <CaptureControls />
+          <button className="icon-btn ghost" onClick={close} aria-label="取消">
+            <X size={17} />
           </button>
+        </div>
+
+        <div className="cap-url mono" title={cap.url}>
+          {cap.url}
+        </div>
+
+        <div className="field">
+          <label>保存到</label>
+          <div className="input-group">
+            <input className="input" value={dir} onChange={(e) => setDir(e.target.value)} />
+            <button
+              className="btn glass"
+              onClick={async () => {
+                const d = await pickDirectory(dir);
+                if (d) setDir(d);
+              }}
+            >
+              <FolderOpen size={15} /> 浏览
+            </button>
+          </div>
         </div>
       </div>
 

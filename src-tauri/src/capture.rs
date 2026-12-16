@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{
-    AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Window,
+    AppHandle, LogicalSize, Manager as _, PhysicalPosition, PhysicalRect, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, Window,
 };
 
 pub const LABEL_PREFIX: &str = "capture-";
@@ -35,6 +35,17 @@ pub fn is_capture_window(label: &str) -> bool {
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
+}
+
+fn fit_position(
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    area: &PhysicalRect<i32, u32>,
+) -> PhysicalPosition<i32> {
+    let min = area.position;
+    let x = min.x + area.size.width.saturating_sub(size.width) as i32;
+    let y = min.y + area.size.height.saturating_sub(size.height) as i32;
+    PhysicalPosition::new(pos.x.clamp(min.x, x), pos.y.clamp(min.y, y))
 }
 
 /// 单个下载的确认卡片
@@ -111,6 +122,7 @@ fn open_window(
     )
     .title(title)
     .inner_size(width, height)
+    .prevent_overflow()
     .resizable(false)
     .maximizable(false)
     .minimizable(true)
@@ -124,10 +136,16 @@ fn open_window(
     .build()
     .map_err(|e| format!("无法打开下载确认窗口：{e}"))?;
 
-    if stacked > 0 {
-        if let Ok(pos) = window.outer_position() {
-            let offset = (stacked as i32 % 8) * 28;
-            let _ = window.set_position(PhysicalPosition::new(pos.x + offset, pos.y + offset));
+    if let (Ok(pos), Ok(size), Ok(Some(monitor))) = (
+        window.outer_position(),
+        window.outer_size(),
+        window.current_monitor(),
+    ) {
+        let offset = (stacked as i32 % 8) * 28;
+        let desired = PhysicalPosition::new(pos.x + offset, pos.y + offset);
+        let fitted = fit_position(desired, size, monitor.work_area());
+        if fitted != pos {
+            let _ = window.set_position(fitted);
         }
     }
 
@@ -167,7 +185,7 @@ pub fn capture_ready(window: WebviewWindow) {
     show(&window);
 }
 
-/// 以缓动动画调整窗口高度（向下展开，顶部不动）。
+/// 以缓动动画向下展开，屏幕底部空间不足时先上移窗口。
 /// 在后端线程中逐帧设置尺寸，避免前端每帧一次 IPC 往返导致卡顿。
 #[tauri::command]
 pub fn animate_height(window: WebviewWindow, height: f64, duration: u64) {
@@ -178,6 +196,16 @@ pub fn animate_height(window: WebviewWindow, height: f64, duration: u64) {
         };
         let width = size.width as f64 / scale;
         let from = size.height as f64 / scale;
+        let mut height = height;
+        if let (Ok(pos), Ok(Some(monitor))) = (window.outer_position(), window.current_monitor()) {
+            let area = monitor.work_area();
+            height = height.min(area.size.height as f64 / scale);
+            let target = LogicalSize::new(width, height).to_physical(scale);
+            let fitted = fit_position(pos, target, area);
+            if fitted != pos {
+                let _ = window.set_position(fitted);
+            }
+        }
         let total = Duration::from_millis(duration.max(1)).as_secs_f64();
         let start = Instant::now();
         loop {
@@ -198,4 +226,31 @@ pub fn close_capture(window: WebviewWindow, state: tauri::State<'_, Captures>, i
     state.single.lock().remove(&id);
     state.batch.lock().remove(&id);
     let _ = window.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_stacked_and_expanded_cards_inside_monitor_work_area() {
+        let area = PhysicalRect {
+            position: PhysicalPosition::new(-1366, 24),
+            size: PhysicalSize::new(1366, 720),
+        };
+        let pos = PhysicalPosition::new(-1120, 180);
+        assert_eq!(fit_position(pos, PhysicalSize::new(690, 477), &area), pos);
+        assert_eq!(
+            fit_position(
+                PhysicalPosition::new(-610, 320),
+                PhysicalSize::new(690, 477),
+                &area
+            ),
+            PhysicalPosition::new(-690, 267)
+        );
+        assert_eq!(
+            fit_position(pos, PhysicalSize::new(840, 810), &area),
+            PhysicalPosition::new(pos.x, 24)
+        );
+    }
 }

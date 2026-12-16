@@ -65,8 +65,7 @@ pub fn build_client(s: &Settings) -> Result<reqwest::Client, String> {
             let proxy = reqwest::Proxy::all(&url).map_err(|e| format!("代理地址无效：{e}"))?;
             builder = builder.proxy(proxy);
         }
-        // system：reqwest 默认读取环境变量与 Windows 系统代理
-        _ => {}
+        _ => builder = builder.proxy(crate::system_proxy::for_downloads()),
     }
     builder
         .user_agent(crate::user_agent::effective(&s.user_agent))
@@ -129,6 +128,7 @@ impl Manager {
         };
         for t in tasks.iter_mut() {
             let update_resume = std::mem::take(&mut t.resume_after_update);
+            t.restore_segment_progress();
             t.speed = 0;
             t.active_conns = 0;
             t.boost = 0;
@@ -468,6 +468,7 @@ impl Manager {
         let mut tasks = self.tasks.lock();
         for task in &mut bundle.tasks {
             task.resume_after_update = false;
+            task.restore_segment_progress();
             task.speed = 0;
             task.active_conns = 0;
             task.boost = 0;
@@ -714,6 +715,8 @@ impl Manager {
                     t.scheduled_at = None;
                     t.error = None;
                     let rt = Arc::new(ActiveRt::new());
+                    // 加入 active 后其他任务随时可能触发 persist，不能用初始零值覆盖续传进度。
+                    rt.single.store(t.downloaded, Ordering::Release);
                     active.insert(t.id.clone(), rt.clone());
                     started.push((t.id.clone(), rt));
                 }

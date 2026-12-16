@@ -65,68 +65,70 @@ export function CaptureProgress({ initial, onClose }: { initial: Task; onClose: 
 
   return (
     <div className="cap-progress">
-      <div className="cap-head" data-tauri-drag-region>
-        <FileIcon name={task.fileName} size={46} />
-        <div className="cap-title" data-tauri-drag-region>
-          <div className="cap-name static" title={task.fileName} data-tauri-drag-region>
-            {task.fileName}
+      <div className="cap-body">
+        <div className="cap-head" data-tauri-drag-region>
+          <FileIcon name={task.fileName} size={46} />
+          <div className="cap-title" data-tauri-drag-region>
+            <div className="cap-name static" title={task.fileName} data-tauri-drag-region>
+              {task.fileName}
+            </div>
+            <div className="cap-meta" data-tauri-drag-region>
+              <StatusChip status={task.status} />
+              <span>{task.total == null ? "大小未知" : bytes(task.total)}</span>
+            </div>
           </div>
-          <div className="cap-meta" data-tauri-drag-region>
-            <StatusChip status={task.status} />
-            <span>{task.total == null ? "大小未知" : bytes(task.total)}</span>
+          <CaptureControls />
+          <button className="icon-btn ghost" onClick={onClose} title="隐藏（继续在后台下载）" aria-label="隐藏">
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="cp-main">
+          <div className="cp-top">
+            <AnimatedNumber className="cp-pct" value={pct} format={fmtPct} />
+            <span className="muted">
+              <AnimatedNumber value={done ? task.total ?? 0 : task.downloaded} format={bytes} /> / {bytes(task.total)}
+            </span>
+          </div>
+          {!done && <SegmentBar task={task} tall />}
+        </div>
+
+        <div className="cp-stats">
+          <div>
+            <span>速度</span>
+            <b>{task.status === "active" ? <AnimatedNumber mode="smooth" value={task.speed} format={speed} /> : "--"}</b>
+          </div>
+          <div>
+            <span>剩余时间</span>
+            <b>{task.status === "active" && task.total ? eta(remaining, task.speed) : done ? "已完成" : "--"}</b>
+          </div>
+          <div>
+            <span>连接</span>
+            <b>
+              {task.status === "active" ? task.activeConns : 0} / {task.connections}
+            </b>
+          </div>
+          <div>
+            <span>断点续传</span>
+            <b>{task.total == null ? "检测中" : task.resumable ? "支持" : "不支持"}</b>
           </div>
         </div>
-        <CaptureControls />
-        <button className="icon-btn ghost" onClick={onClose} title="隐藏（继续在后台下载）" aria-label="隐藏">
-          <X size={17} />
-        </button>
-      </div>
 
-      <div className="cp-main">
-        <div className="cp-top">
-          <AnimatedNumber className="cp-pct" value={pct} format={fmtPct} />
-          <span className="muted">
-            <AnimatedNumber value={done ? task.total ?? 0 : task.downloaded} format={bytes} /> / {bytes(task.total)}
-          </span>
-        </div>
-        {!done && <SegmentBar task={task} tall />}
+        {task.error ? (
+          <div className="cp-error err small" title={task.error}>
+            {task.error}
+          </div>
+        ) : (
+          <button className="cp-path" onClick={() => api.reveal(task.id)} title="打开所在文件夹">
+            <FolderOpen size={14} />
+            <span className="mono">
+              {task.saveDir}
+              {task.saveDir.endsWith("\\") ? "" : "\\"}
+              {task.fileName}
+            </span>
+          </button>
+        )}
       </div>
-
-      <div className="cp-stats">
-        <div>
-          <span>速度</span>
-          <b>{task.status === "active" ? <AnimatedNumber mode="smooth" value={task.speed} format={speed} /> : "--"}</b>
-        </div>
-        <div>
-          <span>剩余时间</span>
-          <b>{task.status === "active" && task.total ? eta(remaining, task.speed) : done ? "已完成" : "--"}</b>
-        </div>
-        <div>
-          <span>连接</span>
-          <b>
-            {task.status === "active" ? task.activeConns : 0} / {task.connections}
-          </b>
-        </div>
-        <div>
-          <span>断点续传</span>
-          <b>{task.total == null ? "检测中" : task.resumable ? "支持" : "不支持"}</b>
-        </div>
-      </div>
-
-      {task.error ? (
-        <div className="cp-error err small" title={task.error}>
-          {task.error}
-        </div>
-      ) : (
-        <button className="cp-path" onClick={() => api.reveal(task.id)} title="打开所在文件夹">
-          <FolderOpen size={14} />
-          <span className="mono">
-            {task.saveDir}
-            {task.saveDir.endsWith("\\") ? "" : "\\"}
-            {task.fileName}
-          </span>
-        </button>
-      )}
 
       <div className="cap-foot">
         <label className="cp-auto small muted">

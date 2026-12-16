@@ -30,7 +30,7 @@ parking_lot = "0.12"
 fs2 = "0.4"
 tiny_http = "0.12"
 hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-proxy", "client-proxy-system"] }
 http-body-util = "0.1"
 subtle = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -44,6 +44,8 @@ feed-rs = "3.1.0"
 regex = "1.13.2"
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
 winreg = "0.56"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Shutdown"] }
 
