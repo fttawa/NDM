@@ -322,24 +322,24 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
           <span>GitHub</span><b id="stars"></b>
         </a>
-        <a class="nav-dl dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.13/NDM_0.3.13_x64-setup.exe">下载</a>
+        <a class="nav-dl dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.14/NDM_0.3.14_x64-setup.exe">下载</a>
       </div>
     </div>
   </nav>
 
   <header class="hero">
     <div class="wrap">
-      <a class="badge glass" href="#changelog"><b class="ver">v0.3.13</b> 已发布 · 局域网下载与窗口缩放优化</a>
+      <a class="badge glass" href="#changelog"><b class="ver">v0.3.14</b> 已发布 · RSS 删除确认与手动重下</a>
       <h1>你的下一代<br />开源<em>高速</em>下载器</h1>
       <p class="lead">多连接加速、视频下载、磁力与 BT 种子，一个下载器就够了。支持 BTv2，接管浏览器下载，免费、开源、无广告。</p>
       <div class="cta">
-        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.13/NDM_0.3.13_x64-setup.exe">
+        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.14/NDM_0.3.14_x64-setup.exe">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
           下载 Windows 版
         </a>
         <a class="btn ghost" href="https://github.com/fttawa/NDM" target="_blank" rel="noopener">查看源码</a>
       </div>
-      <div class="meta" id="dl-meta">v0.3.13 · Windows 10 / 11 · x64 · 6.30 MiB</div>
+      <div class="meta" id="dl-meta">v0.3.14 · Windows 10 / 11 · x64 · 6.32 MiB</div>
 
       <div class="stage" id="stage">
         <div class="card3d" id="card3d">
@@ -357,7 +357,7 @@
       </div>
 
       <div class="stats">
-        <div class="stat glass"><b id="package-size">6.30<small>MiB</small></b><span>安装包大小</span></div>
+        <div class="stat glass"><b id="package-size">6.32<small>MiB</small></b><span>安装包大小</span></div>
         <div class="stat glass"><b>32<small>连接</small></b><span>每个任务最多连接数</span></div>
         <div class="stat glass"><b>+50<small>%</small></b><span>超频最多加开的连接</span></div>
         <div class="stat glass"><b>BTv2</b><span>兼容 BTv1 与混合种子</span></div>
@@ -429,8 +429,8 @@
         <div class="tile glass s3">
           <div class="ic"><svg viewBox="0 0 24 24"><circle cx="5" cy="19" r="1.5"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg></div>
           <h3>RSS 自动追更</h3>
-          <p>为每个订阅源设置保存目录，按关键词或正则表达式自动下载新条目。移走文件或清空任务后，仍会记住已添加的资源。</p>
-          <div class="chips"><span>RSS / Atom</span><span>手动勾选</span><span>种子去重</span></div>
+          <p>每个订阅源可单独设置保存目录和匹配规则。自动追更会跳过已添加的资源，想重下时可以手动选择。</p>
+          <div class="chips"><span>RSS / Atom</span><span>手动重下</span><span>种子去重</span></div>
         </div>
         <div class="tile glass s3">
           <div class="ic"><svg viewBox="0 0 24 24"><path d="M7 3v5m5-5v5M5 8h9v3a4.5 4.5 0 0 1-9 0zM9.5 15.5V17a4 4 0 0 0 4 4H15a4 4 0 0 0 4-4v-4m-2-5h4v5h-4z"/></svg></div>
@@ -527,12 +527,16 @@
       </div>
       <div class="log">
         <div class="log-item glass">
-          <div class="v">v0.3.13<span class="latest">最新</span><small>2026-12-16</small></div>
-          <ul><li>改善设备日志、配置和 NAS 文件下载，兼容不支持分段请求的设备</li><li>修复系统文字放大后「开始下载」按钮不可见的问题，下载窗口跟随屏幕缩放</li><li>修复并发保存时续传进度偶尔归零的问题，减少 RSS 历史文件被占用时的保存失败</li></ul>
+          <div class="v">v0.3.14<span class="latest">最新</span><small>2026-12-17</small></div>
+          <ul><li>修复确认前就删除 RSS 订阅的问题，取消或关闭弹窗会保留订阅</li><li>已添加的条目可单独或批量重下，自动追更仍会去重</li><li>删除订阅时清除该源的去重记录，保留下载任务和本地文件</li></ul>
         </div>
         <details class="log-history glass">
           <summary><span class="history-open">查看历史版本</span><span class="history-close">收起历史版本</span></summary>
           <div class="log history-log">
+            <div class="log-item glass">
+              <div class="v">v0.3.13<small>2026-12-16</small></div>
+              <ul><li>改善设备日志、配置和 NAS 文件下载，兼容不支持分段请求的设备</li><li>修复系统文字放大后「开始下载」按钮不可见的问题，下载窗口跟随屏幕缩放</li><li>修复并发保存时续传进度偶尔归零的问题，减少 RSS 历史文件被占用时的保存失败</li></ul>
+            </div>
             <div class="log-item glass">
               <div class="v">v0.3.12<small>2026-12-16</small></div>
               <ul><li>支持 RSS / Atom 订阅、手动勾选和按标题规则自动追更</li><li>按订阅源选择保存目录，删除任务或移走文件后仍能去重</li><li>新增本机 Aria2 RPC 接口，用端口和密钥接收网页或脚本发送的下载任务</li></ul>
@@ -651,6 +655,14 @@
           <p>打开「订阅」，添加 RSS 或 Atom 地址，开启定时刷新和自动下载，按需设置包含词、排除词或正则表达式。首次刷新只列出已有条目，可勾选下载。之后保持 NDM 运行或驻留托盘即可自动追更。</p>
         </details>
         <details class="glass">
+          <summary>怎样重下 RSS 历史条目？</summary>
+          <p>点击条目旁的「重新下载」，或逐条勾选后点击「下载选中」。「全选未添加」会跳过历史条目。要换目录，先编辑订阅的保存目录。同一种子正在下载或排队时，请先暂停再重下。</p>
+        </details>
+        <details class="glass">
+          <summary>删除订阅会删除文件吗？</summary>
+          <p>不会。确认删除后，已有任务、本地文件和其他订阅的记录都会保留。删除订阅或更换地址会清除原订阅的去重记录。重新添加同一地址后，首次刷新只列出已有条目。</p>
+        </details>
+        <details class="glass">
           <summary>网页上的「发送到 Aria2」怎么用？</summary>
           <p>在「设置 → 通用设置 → Aria2 RPC」开启服务，将地址（默认 <code>http://127.0.0.1:6800/jsonrpc</code>）和密钥复制到可信工具中，选择 HTTP POST 方式。保持 NDM 运行或驻留托盘，即可接收链接、磁力和种子，无需安装 aria2c。</p>
         </details>
@@ -684,7 +696,7 @@
         <h2>现在就试试 NDM</h2>
         <p>免费、开源、无广告。</p>
         <div class="cta" style="margin-top:0">
-        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.13/NDM_0.3.13_x64-setup.exe">
+        <a class="btn primary dl-link" href="https://github.com/fttawa/NDM/releases/download/v0.3.14/NDM_0.3.14_x64-setup.exe">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
             下载 Windows 版
           </a>
