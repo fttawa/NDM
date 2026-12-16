@@ -2290,8 +2290,11 @@ details:not(.download-more)[open]::details-content {
 .rss-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rss-title b { font-size: 15px; }
 .rss-head .toolbar-actions { flex-wrap: nowrap; align-items: center; }
-.rss-bar { display: flex; align-items: center; gap: 12px; }
+.rss-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.rss-bar .check-row { white-space: nowrap; }
 .rss-bar .btn { margin-left: auto; }
+.rss-items .rss-retry { flex: none; height: 30px; padding: 0 10px; gap: 5px; font-size: 12px; }
+.rss-items .err { overflow-wrap: anywhere; }
 .rss-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .rss-list li { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-top: 1px solid var(--line); }
 .rss-list li.done .rss-item-main > :first-child { color: var(--text-2); }

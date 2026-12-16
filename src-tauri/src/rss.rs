@@ -6,7 +6,7 @@ use crate::manager::{AddOptions, Manager};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,8 +87,13 @@ pub struct Item {
 #[serde(rename_all = "camelCase", default)]
 struct Saved {
     feeds: Vec<Feed>,
-    /// 已下载条目的标识与种子 hash（btih:xxx）
-    history: BTreeSet<String>,
+    /// 条目标识与种子哈希分别记录来源，删除订阅时保留其他来源的记录。
+    history_by_feed: BTreeMap<String, BTreeSet<String>>,
+    /// v0.3.12 / v0.3.13 的扁平记录没有来源，无法反推的记录只用于升级时已有的订阅。
+    #[serde(rename = "history", skip_serializing_if = "BTreeSet::is_empty")]
+    legacy_history: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    legacy_feeds: BTreeSet<String>,
 }
 
 pub struct Rss {
@@ -277,41 +282,136 @@ impl Saved {
             .ok_or_else(|| "订阅已更改或删除".into())
     }
 
-    // 不同源常常都从 1 开始编号。用订阅地址区分 GUID，重建同一订阅仍能识别；
-    // 同一种子的 Info Hash 则在所有源之间共享。
-    fn entry_key(feed: &Feed, item: &Item) -> String {
+    // 保持与旧版相同的摘要算法，避免把可能带有访问凭据的链接写入下载历史。
+    fn entry_key(feed: &Feed, key: &str) -> String {
         let mut hash = Sha256::new();
         hash.update(feed.url.as_bytes());
         hash.update([0]);
-        hash.update(item.key.as_bytes());
+        hash.update(key.as_bytes());
         format!("entry:{:x}", hash.finalize())
     }
 
+    fn migrate_history(&mut self) {
+        if self.legacy_history.is_empty() || !self.legacy_feeds.is_empty() {
+            return;
+        }
+        // seen 可用于找回一部分旧摘要的归属。更早的裸 GUID 可能属于多个源。
+        let mut matched = BTreeSet::new();
+        for feed in &self.feeds {
+            for key in &feed.seen {
+                let entry = Self::entry_key(feed, key);
+                let raw = self.legacy_history.contains(key)
+                    && !key.starts_with("btih:")
+                    && !key.starts_with("entry:");
+                if raw {
+                    matched.insert(key.as_str());
+                }
+                if self.legacy_history.remove(&entry) || raw {
+                    self.history_by_feed
+                        .entry(feed.id.clone())
+                        .or_default()
+                        .insert(entry);
+                }
+            }
+        }
+        self.legacy_history
+            .retain(|key| !matched.contains(key.as_str()));
+        if self.feeds.is_empty() {
+            self.legacy_history.clear();
+        } else if !self.legacy_history.is_empty() {
+            self.legacy_feeds = self.feeds.iter().map(|f| f.id.clone()).collect();
+        }
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.history_by_feed.remove(id);
+        self.legacy_feeds.remove(id);
+        if self.legacy_feeds.is_empty() {
+            self.legacy_history.clear();
+        }
+    }
+
+    fn has_hash(&self, feed: &Feed, hash: &str) -> bool {
+        self.history_by_feed
+            .values()
+            .any(|keys| keys.contains(hash))
+            || (self.legacy_feeds.contains(&feed.id) && self.legacy_history.contains(hash))
+    }
+
     fn downloaded(&self, feed: &Feed, item: &Item) -> bool {
-        self.history.contains(&Self::entry_key(feed, item))
-            || self.history.contains(&item.key) // 兼容早期直接存储 GUID 的记录
+        let entry = Self::entry_key(feed, &item.key);
+        self.history_by_feed
+            .get(&feed.id)
+            .is_some_and(|keys| keys.contains(&entry))
+            || (self.legacy_feeds.contains(&feed.id)
+                && (self.legacy_history.contains(&entry)
+                    || self.legacy_history.contains(&item.key)))
             || item
                 .link
                 .as_deref()
                 .and_then(info_hash_key)
-                .is_some_and(|k| self.history.contains(&k))
+                .is_some_and(|k| self.has_hash(feed, &k))
     }
 
     fn remember(&mut self, feed: &Feed, item: &Item, hash: Option<String>) {
-        self.history.insert(Self::entry_key(feed, item));
+        let keys = self.history_by_feed.entry(feed.id.clone()).or_default();
+        keys.insert(Self::entry_key(feed, &item.key));
         if let Some(k) = hash.or_else(|| item.link.as_deref().and_then(info_hash_key)) {
-            self.history.insert(k);
+            keys.insert(k);
         }
+    }
+
+    // 种子解析期间订阅、保存目录和去重状态都可能变化，在入队前重新核对。
+    fn submit(
+        &mut self,
+        feed: &Feed,
+        item: &Item,
+        hash: Option<String>,
+        auto: bool,
+        enqueue: impl FnOnce(Option<String>) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let current = self.current(feed)?;
+        if auto
+            && (!current.enabled
+                || !current.auto_download
+                || !Rule::new(current)?.matches(&item.title))
+        {
+            return Ok(false);
+        }
+        let dir = Some(current.save_dir.clone()).filter(|d| !d.trim().is_empty());
+        if auto && self.downloaded(feed, item) {
+            return Ok(false);
+        }
+        if auto && hash.as_ref().is_some_and(|k| self.has_hash(feed, k)) {
+            // 同一种子以新 GUID 出现。记住该条目，避免反复获取种子文件。
+            self.remember(feed, item, None);
+            return Ok(false);
+        }
+        let added = enqueue(dir)?;
+        self.remember(feed, item, hash);
+        Ok(added)
+    }
+
+    fn remove_feed(&mut self, id: &str) -> Result<(), String> {
+        let index = self
+            .feeds
+            .iter()
+            .position(|f| f.id == id)
+            .ok_or("订阅不存在")?;
+        self.feeds.remove(index);
+        self.forget(id);
+        Ok(())
     }
 }
 
 impl Rss {
     pub fn new(data_dir: PathBuf) -> Self {
         let path = data_dir.join("rss.json");
-        let saved: Saved = std::fs::read(&path)
+        let mut saved: Saved = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        saved.migrate_history();
         Self {
             path,
             saved: Mutex::new(saved),
@@ -466,18 +566,23 @@ impl Rss {
             f.seen = std::mem::take(&mut feed.seen);
             Ok(())
         })?;
-        self.items.lock().insert(
-            id.to_string(),
-            Cached {
-                url: feed.url,
-                items: items.clone(),
-            },
-        );
+        // 删除或换地址可能紧接着上面的落盘发生，不能让旧结果重新填充缓存。
+        {
+            let mut saved = self.saved.lock();
+            saved.current(&feed)?;
+            self.items.lock().insert(
+                id.to_string(),
+                Cached {
+                    url: feed.url,
+                    items: items.clone(),
+                },
+            );
+        }
         self.emit(mgr);
         Ok(items)
     }
 
-    /// 返回是否实际新增任务。手动勾选和自动刷新共用去重记录。
+    /// 只有自动追更跳过历史记录。手动提交也记录结果，避免下次刷新重复添加。
     async fn download(
         &self,
         mgr: &Arc<Manager>,
@@ -485,7 +590,7 @@ impl Rss {
         item: &Item,
         auto: bool,
     ) -> Result<bool, String> {
-        if self.saved.lock().downloaded(feed, item) {
+        if auto && self.saved.lock().downloaded(feed, item) {
             return Ok(false);
         }
         let link = item.link.clone().ok_or("该条目没有下载链接")?;
@@ -513,29 +618,10 @@ impl Rss {
             link
         };
         self.change(|saved| {
-            let current = saved.current(feed)?;
-            if auto
-                && (!current.enabled
-                    || !current.auto_download
-                    || !Rule::new(current)?.matches(&item.title))
-            {
-                return Ok(false);
-            }
-            options.save_dir = Some(current.save_dir.clone()).filter(|d| !d.trim().is_empty());
-            // 种子下载期间其他订阅或手动操作可能已经添加了同一个资源。
-            let duplicate = saved.downloaded(feed, item)
-                || hash_key.as_ref().is_some_and(|k| saved.history.contains(k));
-            let added = if duplicate {
-                false
-            } else {
-                match mgr.add_tasks(vec![url], options) {
-                    Ok(_) => true,
-                    Err(e) if e.contains("已在任务列表中") => false,
-                    Err(e) => return Err(e),
-                }
-            };
-            saved.remember(feed, item, hash_key);
-            Ok(added)
+            saved.submit(feed, item, hash_key, auto, |dir| {
+                options.save_dir = dir;
+                mgr.add_rss_task(url, options, auto)
+            })
         })
     }
 
@@ -663,18 +749,21 @@ pub fn rss_save(rss: R, m: M, mut feed: Feed) -> Result<Feed, String> {
             feed.id = uuid::Uuid::new_v4().to_string();
             saved.feeds.push(feed.clone());
         } else {
-            let old = saved
+            let index = saved
                 .feeds
-                .iter_mut()
-                .find(|f| f.id == feed.id)
+                .iter()
+                .position(|f| f.id == feed.id)
                 .ok_or("订阅不存在")?;
+            let old = &mut saved.feeds[index];
             if old.url == feed.url {
                 feed.initialized = old.initialized;
                 feed.seen = std::mem::take(&mut old.seen);
                 feed.last_checked = old.last_checked;
                 feed.last_error = old.last_error.clone();
+            } else {
+                saved.forget(&feed.id);
             }
-            *old = feed.clone();
+            saved.feeds[index] = feed.clone();
         }
         Ok(())
     })?;
@@ -689,10 +778,7 @@ pub fn rss_save(rss: R, m: M, mut feed: Feed) -> Result<Feed, String> {
 
 #[tauri::command]
 pub fn rss_delete(rss: R, m: M, id: String) -> Result<(), String> {
-    rss.change(|saved| {
-        saved.feeds.retain(|f| f.id != id);
-        Ok(())
-    })?;
+    rss.change(|saved| saved.remove_feed(&id))?;
     rss.items.lock().remove(&id);
     rss.refreshing.lock().remove(&id);
     rss.emit(&m);
@@ -744,7 +830,7 @@ pub async fn rss_download(
     keys: Vec<String>,
 ) -> Result<DownloadReport, String> {
     let feed = rss.feed(&id).ok_or("订阅不存在")?;
-    let keys: HashSet<_> = keys.into_iter().collect();
+    let mut keys: HashSet<_> = keys.into_iter().collect();
     let items: Vec<Item> = rss
         .items
         .lock()
@@ -754,12 +840,15 @@ pub async fn rss_download(
             cached
                 .items
                 .iter()
-                .filter(|i| keys.contains(&i.key))
+                .filter(|i| keys.remove(&i.key))
                 .cloned()
                 .collect()
         })
         .unwrap_or_default();
     let mut report = DownloadReport::default();
+    for key in keys {
+        report.record(&key, Err("条目已变更，请刷新后重新选择".into()));
+    }
     for item in &items {
         report.record(&item.key, rss.download(m.inner(), &feed, item, false).await);
     }
@@ -942,10 +1031,12 @@ mod tests {
         let rss = Rss::new(dir.clone());
         let (_, mut items) = parse(RSS.as_bytes(), BASE).unwrap();
         let original = Feed {
+            id: "original".into(),
             url: BASE.into(),
             ..Default::default()
         };
         let other = Feed {
+            id: "other".into(),
             url: "https://other.example.org/rss".into(),
             ..Default::default()
         };
@@ -965,5 +1056,167 @@ mod tests {
         assert!(items[1].downloaded);
         assert!(items[0].matched && !items[2].matched);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn subscription(id: &str) -> Feed {
+        Feed {
+            id: id.into(),
+            url: format!("https://example.com/{id}.xml"),
+            auto_download: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn manual_retry_ignores_entry_and_torrent_history_but_keeps_auto_deduplication() {
+        let feed = subscription("first");
+        let mut saved = Saved {
+            feeds: vec![feed.clone()],
+            ..Default::default()
+        };
+        let (_, mut items) = parse(RSS.as_bytes(), BASE).unwrap();
+        items[2].link = Some("https://example.com/file.bin".into());
+        for (item, hash) in [
+            (&items[0], Some(format!("btih:{}", "a".repeat(64)))),
+            (&items[1], None),
+            (&items[2], None),
+        ] {
+            saved.remember(&feed, item, hash.clone());
+            saved.feeds[0].save_dir = "D:/Archive".into();
+            assert!(saved
+                .submit(&feed, item, hash.clone(), false, |dir| {
+                    assert_eq!(dir.as_deref(), Some("D:/Archive"));
+                    Ok(true)
+                })
+                .unwrap());
+            assert!(saved.downloaded(&feed, item));
+            assert!(!saved
+                .submit(&feed, item, hash.clone(), true, |_| panic!("duplicate"))
+                .unwrap());
+            if item.torrent {
+                let changed = Item {
+                    key: format!("new-{}", item.key),
+                    ..item.clone()
+                };
+                assert!(!saved
+                    .submit(&feed, &changed, hash.clone(), true, |_| panic!(
+                        "same torrent"
+                    ))
+                    .unwrap());
+                assert!(saved
+                    .submit(&feed, &changed, hash, false, |_| Ok(true))
+                    .unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn failed_manual_retry_preserves_history_and_new_failures_remain_retryable() {
+        let feed = subscription("feed");
+        let mut saved = Saved {
+            feeds: vec![feed.clone()],
+            ..Default::default()
+        };
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
+        saved.remember(&feed, &items[0], None);
+        let before = saved.history_by_feed.clone();
+        for item in &items[..2] {
+            let result = saved.submit(&feed, item, None, false, |_| Err("busy".into()));
+            assert_eq!(result.unwrap_err(), "busy");
+        }
+        assert_eq!(saved.history_by_feed, before);
+        assert!(!saved.downloaded(&feed, &items[1]));
+    }
+
+    #[test]
+    fn deleting_one_source_forgets_its_items_but_retains_shared_torrent_owners() {
+        let a = subscription("a");
+        let b = subscription("b");
+        let mut saved = Saved {
+            feeds: vec![a.clone(), b.clone()],
+            ..Default::default()
+        };
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
+        let hash = format!("btih:{}", "a".repeat(64));
+        saved.remember(&a, &items[0], Some(hash.clone()));
+        saved.remember(&a, &items[1], None);
+        saved.remember(&b, &items[1], None);
+        let preserved = saved.history_by_feed[&b.id].clone();
+        saved.remove_feed(&a.id).unwrap();
+        assert!(saved.current(&a).is_err());
+        assert!(!saved.history_by_feed.contains_key(&a.id));
+        assert_eq!(saved.history_by_feed[&b.id], preserved);
+        assert!(!saved.has_hash(&b, &hash));
+        let again = Feed {
+            id: "new".into(),
+            ..a.clone()
+        };
+        saved.feeds.push(again.clone());
+        assert!(!saved.downloaded(&again, &items[0]));
+        assert!(saved.downloaded(&again, &items[1]));
+        saved.remove_feed(&b.id).unwrap();
+        assert!(!saved.downloaded(&again, &items[1]));
+        // 删除前启动的请求即便最后拿到种子，也不能添加任务或写回历史。
+        for auto in [false, true] {
+            assert!(saved
+                .submit(&a, &items[0], Some(hash.clone()), auto, |_| panic!(
+                    "deleted"
+                ))
+                .is_err());
+        }
+        assert!(saved.history_by_feed.is_empty());
+    }
+
+    #[test]
+    fn upgrade_scopes_old_history_and_does_not_revive_it_after_delete_and_restart() {
+        let dir = std::env::temp_dir().join(format!("ndm-rss-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
+        let mut a = subscription("a");
+        let b = subscription("b");
+        a.seen.push(items[0].key.clone());
+        let key = Saved::entry_key(&a, &items[0].key);
+        let hash = info_hash_key(items[1].link.as_deref().unwrap()).unwrap();
+        let old = serde_json::json!({
+            "feeds": [a,b],
+            "history": [key,hash,items[2].key,Saved::entry_key(&b, &items[0].key)]
+        });
+        std::fs::write(dir.join("rss.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        let rss = Rss::new(dir.clone());
+        assert!(items.iter().all(|i| rss.saved.lock().downloaded(&a, i)));
+        rss.change(|s| s.remove_feed(&a.id)).unwrap();
+        let again = Feed {
+            id: "again".into(),
+            ..a.clone()
+        };
+        rss.change(|s| {
+            s.feeds.push(again.clone());
+            Ok(())
+        })
+        .unwrap();
+        let rss = Rss::new(dir.clone());
+        {
+            let saved = rss.saved.lock();
+            assert!(!saved.legacy_history.contains(&key));
+            assert!(items.iter().all(|i| !saved.downloaded(&again, i)));
+            assert!(items.iter().all(|i| saved.downloaded(&b, i)));
+        }
+        rss.change(|s| s.remove_feed(&b.id)).unwrap();
+        let saved = Rss::new(dir.clone()).saved.into_inner();
+        assert!(saved.legacy_history.is_empty() && saved.legacy_feeds.is_empty());
+        assert_eq!(saved.feeds, vec![again]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_delete_keeps_both_subscription_and_history() {
+        let rss = Rss::new(std::env::temp_dir().join(format!("ndm-rss-{}", uuid::Uuid::new_v4())));
+        let feed = subscription("a");
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
+        rss.saved.lock().feeds.push(feed.clone());
+        rss.saved.lock().remember(&feed, &items[1], None);
+        assert!(rss.change(|s| s.remove_feed(&feed.id)).is_err());
+        assert_eq!(rss.feeds(), vec![feed.clone()]);
+        assert!(rss.saved.lock().downloaded(&feed, &items[1]));
     }
 }

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Download, FolderOpen, Pencil, Plus, RefreshCw, Rss, Trash2, X } from "lucide-react";
+import { Download, FolderOpen, Pencil, Plus, RefreshCw, RotateCcw, Rss, Trash2, X } from "lucide-react";
 import { api, pickDirectory, type RssFeed, type RssItem } from "../lib/api";
 import { ago, bytes, dateTime } from "../lib/format";
+import { deleteSubscription, pendingSelection, remainingSelection } from "../lib/rss";
 import { useStore } from "../store";
 import { Modal } from "./Modals";
 import { Switch } from "./ui";
@@ -47,11 +48,12 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
   const [items, setItems] = useState<RssItem[] | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [failures, setFailures] = useState(new Map<string, string>());
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"refresh" | "download" | "delete" | null>(null);
+  const busy = action !== null;
   const [error, setError] = useState("");
   const update = (next: RssItem[]) => {
     setItems(next);
-    setChecked((old) => new Set(next.filter((i) => i.link && !i.downloaded && old.has(i.key)).map((i) => i.key)));
+    setChecked((old) => new Set(next.filter((i) => i.link && old.has(i.key)).map((i) => i.key)));
     setError("");
   };
   useEffect(() => {
@@ -70,53 +72,63 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
   }, [feed.id, feed.lastChecked, feed.include, feed.exclude, feed.regex]);
 
   const refresh = async () => {
-    setBusy(true);
+    setAction("refresh");
     try { update(await api.rssRefresh(feed.id)); setFailures(new Map()); }
     catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
+    finally { setAction(null); }
   };
-  const download = async () => {
-    setBusy(true);
+  const download = async (keys: string[]) => {
+    if (busy || !keys.length) return;
+    setAction("download");
     try {
-      const { added, failures } = await api.rssDownload(feed.id, [...checked]);
-      setFailures(new Map(failures));
+      const { added, failures } = await api.rssDownload(feed.id, keys);
+      const failed = new Map(failures);
+      setFailures((old) => {
+        const next = new Map(old);
+        for (const key of keys) next.delete(key);
+        for (const [key, message] of failed) next.set(key, message);
+        return next;
+      });
+      setChecked((old) => remainingSelection(old, keys, failed));
+      if (failures.length) toast(keys.length === 1 ? failures[0][1] : `已提交 ${added} 个下载任务，${failures.length} 个失败`);
+      else toast(`已提交 ${added} 个下载任务`);
       update(await api.rssItems(feed.id));
-      if (failures.length) toast(`已添加 ${added} 个下载任务，${failures.length} 个失败`);
-      else toast(added ? `已添加 ${added} 个下载任务` : "所选条目均已添加");
     } catch (e) { toast(String(e)); }
-    finally { setBusy(false); }
+    finally { setAction(null); }
   };
   const remove = async () => {
-    if (!confirm(`删除订阅「${feed.name || feed.url}」？已下载的任务不受影响。`)) return;
-    await api.rssDelete(feed.id).catch((e) => toast(String(e)));
+    if (busy) return;
+    setAction("delete");
+    try { await deleteSubscription(feed, api.rssDelete); }
+    catch (e) { toast(String(e)); }
+    finally { setAction(null); }
   };
-  const downloadable = (items ?? []).filter((i) => i.link && !i.downloaded);
-  const allChecked = downloadable.length > 0 && downloadable.every((i) => checked.has(i.key));
+  const pending = pendingSelection(items ?? [], checked);
 
   return <section className="tile glass rss-items">
         <div className="rss-head">
           <div className="rss-title"><b className="ellipsis">{feed.name || feed.url}</b><span className="muted small ellipsis">{feed.lastChecked ? `${ago(feed.lastChecked, now)}刷新` : "尚未刷新"} · 每 {feed.interval} 分钟 · 保存到 {feed.saveDir || "默认目录"}</span></div>
           <div className="toolbar-actions">
-            <button className="btn glass" disabled={busy || items === null} onClick={() => void refresh()}><RefreshCw size={15} className={busy ? "spin" : ""} /> 刷新</button>
-            <button className="icon-btn ghost" title="编辑" aria-label="编辑订阅" onClick={edit}><Pencil size={16} /></button>
-            <button className="icon-btn ghost" title="删除" aria-label="删除订阅" onClick={() => void remove()}><Trash2 size={16} /></button>
+            <button className="btn glass" disabled={busy || items === null} onClick={() => void refresh()}><RefreshCw size={15} className={action === "refresh" ? "spin" : ""} /> 刷新</button>
+            <button className="icon-btn ghost" title="编辑" aria-label="编辑订阅" disabled={busy} onClick={edit}><Pencil size={16} /></button>
+            <button className="icon-btn ghost" title="删除" aria-label="删除订阅" disabled={busy} onClick={() => void remove()}><Trash2 size={16} /></button>
           </div>
         </div>
         {(error || feed.lastError) && <p className="err small" role="alert">{error || feed.lastError}</p>}
         {items === null ? <p className="muted small">加载中…</p> : !items.length ? <p className="muted small">没有条目</p> : <>
           <div className="rss-bar">
-            <label className="check-row"><input type="checkbox" disabled={busy || !downloadable.length} checked={allChecked} onChange={() => setChecked(allChecked ? new Set() : new Set(downloadable.map((i) => i.key)))} /><span>全选</span></label>
+            <label className="check-row"><input type="checkbox" disabled={busy || pending.disabled} checked={pending.allChecked} onChange={() => setChecked(pending.toggle())} /><span>全选未添加</span></label>
             <span className="muted small">{items.length} 个条目 · {items.filter((i) => i.matched).length} 个符合规则</span>
-            <button className="btn primary" disabled={busy || !checked.size} onClick={() => void download()}><Download size={15} /> 下载选中{checked.size ? `（${checked.size}）` : ""}</button>
+            <button className="btn primary" disabled={busy || !checked.size} onClick={() => void download([...checked])}><Download size={15} /> 下载选中{checked.size ? `（${checked.size}）` : ""}</button>
           </div>
           <ul className="rss-list">{items.map((i) => <li key={i.key} className={i.downloaded ? "done" : ""}>
-            <input type="checkbox" aria-label={i.title} disabled={busy || !i.link || i.downloaded} checked={checked.has(i.key)} onChange={() => { const next = new Set(checked); if (next.has(i.key)) next.delete(i.key); else next.add(i.key); setChecked(next); }} />
+            <input type="checkbox" aria-label={i.title} disabled={busy || !i.link} checked={checked.has(i.key)} onChange={() => { const next = new Set(checked); if (next.has(i.key)) next.delete(i.key); else next.add(i.key); setChecked(next); }} />
             <div className="rss-item-main">
               {i.page ? <a className="ellipsis" href={i.page} onClick={(e) => { e.preventDefault(); void api.openUrl(i.page!); }}>{i.title}</a> : <span className="ellipsis">{i.title}</span>}
-              <span className="muted small">{[i.published && dateTime(i.published), i.size && bytes(i.size), !i.link ? "无下载链接" : i.torrent ? "BT" : "文件"].filter(Boolean).join(" · ")}</span>
-              {!i.downloaded && failures.has(i.key) && <span className="err small" role="alert">{failures.get(i.key)}</span>}
+              <span className="muted small">{[i.published && dateTime(i.published), i.size && bytes(i.size), !i.link ? "无下载链接" : i.torrent ? "BT" : "文件", i.downloaded && "已添加"].filter(Boolean).join(" · ")}</span>
+              {failures.has(i.key) && <span className="err small" role="alert">{failures.get(i.key)}</span>}
             </div>
-            {i.downloaded ? <span className="rss-tag">已添加</span> : i.matched && feed.autoDownload && feed.enabled ? <span className="rss-tag accent">符合规则</span> : null}
+            {i.downloaded && i.link ? <button className="btn glass rss-retry" aria-label={`重新下载 ${i.title}`} disabled={busy} onClick={() => void download([i.key])}><RotateCcw size={14} /> 重新下载</button> : i.matched && feed.autoDownload && feed.enabled ? <span className="rss-tag accent">符合规则</span> : null}
           </li>)}</ul>
         </>}
   </section>;
@@ -147,7 +159,8 @@ function FeedEditor({ feed, onClose, onSaved }: { feed: RssFeed | null; onClose:
         <label className="field"><span>排除</span><input className="input mono" value={draft.exclude} placeholder={draft.regex ? "正则" : "出现任意一个即排除"} onChange={(e) => set({ exclude: e.target.value })} /></label>
       </div>
       <label className="check-row"><Switch label="使用正则表达式" checked={draft.regex} onChange={(v) => set({ regex: v })} /><span>使用正则表达式（不区分大小写）</span></label>
-      <p className="muted small">包含留空表示全部条目。只自动下载添加订阅之后新出现的条目，已有条目可在列表中勾选下载。下载过的条目会被记住，即使任务删除或文件移走也不会重复下载。</p>
+      <p className="muted small">包含留空表示全部条目。只自动下载新出现的条目。移走文件或删除任务后不会自动重复下载，仍可在列表中手动重下。</p>
+      {feed?.id && draft.url.trim() !== feed.url && <p className="err small">更换地址会清除原订阅的去重记录，已有任务和文件会保留。</p>}
       {error && <p className="err" role="alert">{error}</p>}
       <div className="modal-foot"><button type="button" className="btn glass" disabled={busy} onClick={onClose}>取消</button><button type="submit" className="btn primary" disabled={busy || !draft.url.trim()}>{busy ? "保存中…" : "保存"}</button></div>
     </form>

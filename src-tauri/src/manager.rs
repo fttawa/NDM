@@ -46,6 +46,13 @@ pub struct AddOptions {
     pub scheduled_at: Option<u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DuplicateTorrent {
+    Reject,
+    Skip,
+    Restart,
+}
+
 /// 按设置构建 HTTP 客户端；自定义代理地址无效时返回错误
 pub fn build_client(s: &Settings) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder();
@@ -875,6 +882,30 @@ impl Manager {
         urls: Vec<String>,
         opts: AddOptions,
     ) -> Result<Vec<Task>, String> {
+        self.enqueue(urls, opts, DuplicateTorrent::Reject)
+    }
+
+    pub fn add_rss_task(
+        self: &Arc<Self>,
+        url: String,
+        opts: AddOptions,
+        auto: bool,
+    ) -> Result<bool, String> {
+        let duplicate = if auto {
+            DuplicateTorrent::Skip
+        } else {
+            DuplicateTorrent::Restart
+        };
+        self.enqueue(vec![url], opts, duplicate)
+            .map(|created| !created.is_empty())
+    }
+
+    fn enqueue(
+        self: &Arc<Self>,
+        urls: Vec<String>,
+        opts: AddOptions,
+        duplicate: DuplicateTorrent,
+    ) -> Result<Vec<Task>, String> {
         crate::schedule::validate_time(opts.scheduled_at)?;
         let settings = self.settings();
         // 先与文件名配对再过滤无效链接，避免名字错位
@@ -931,17 +962,35 @@ impl Manager {
         let mut created = Vec::new();
         // 本批次已占用的文件名（同批同名文件也要去重）
         let mut batch_names = std::collections::HashSet::new();
+        // 暂停后下载协程可能还在收尾。与调度器保持同一加锁顺序，避免复用仍在写入的任务。
+        let active = (duplicate == DuplicateTorrent::Restart
+            && matches!(sources.as_slice(), [Some(_)]))
+        .then(|| self.active.lock());
         let mut tasks = self.tasks.lock();
+        let mut restart = None;
         let mut hashes = std::collections::HashSet::new();
         for (source, _) in sources.iter().flatten() {
-            if !hashes.insert(&source.info_hash)
-                || tasks.iter().any(|t| {
-                    t.torrent
-                        .as_ref()
-                        .is_some_and(|s| s.info_hash == source.info_hash)
-                })
-            {
+            if !hashes.insert(&source.info_hash) {
                 return Err("该种子已在任务列表中，请继续或重新下载已有任务".into());
+            }
+            if let Some(index) = tasks.iter().position(|t| {
+                t.torrent
+                    .as_ref()
+                    .is_some_and(|s| s.info_hash == source.info_hash)
+            }) {
+                let task = &tasks[index];
+                if duplicate == DuplicateTorrent::Skip {
+                    return Ok(Vec::new());
+                }
+                let Some(running) = active.as_ref() else {
+                    return Err("该种子已在任务列表中，请继续或重新下载已有任务".into());
+                };
+                if matches!(task.status, Status::Active | Status::Waiting)
+                    || running.contains_key(&task.id)
+                {
+                    return Err("该种子正在下载或排队，请先暂停任务再重新下载".into());
+                }
+                restart = Some(index);
             }
         }
         for ((url, custom), magnet) in pairs.into_iter().zip(sources) {
@@ -950,9 +999,14 @@ impl Manager {
             } else {
                 url
             };
-            let torrent = magnet
-                .as_ref()
-                .map(|(source, _)| opts.torrent.clone().unwrap_or_else(|| source.clone()));
+            let torrent = magnet.as_ref().map(|(source, _)| {
+                // 磁力重下沿用已验证过的种子元数据，避免丢失文件列表或重新等待元数据。
+                opts.torrent
+                    .as_ref()
+                    .or_else(|| restart.and_then(|index| tasks[index].torrent.as_ref()))
+                    .unwrap_or(source)
+                    .clone()
+            });
             if let Some(source) = torrent.as_ref() {
                 crate::torrent::validate_source(source, &url)?;
             }
@@ -1033,11 +1087,17 @@ impl Manager {
                 resume_after_update: false,
             });
         }
+        // 手动重下同一种子时复用任务 ID，按订阅当前目录为它分配新路径，保留原文件。
+        // 等整个任务校验成功后再替换，始终保持同一哈希只有一个任务。
+        if let Some(index) = restart {
+            created[0].id = tasks.remove(index).id;
+        }
         // 新任务放在最前面；文件名检查与插入在同一把锁内完成。
         for t in created.iter().rev() {
             tasks.insert(0, t.clone());
         }
         drop(tasks);
+        drop(active);
         self.completion.lock().interrupt();
         self.persist();
         self.schedule();

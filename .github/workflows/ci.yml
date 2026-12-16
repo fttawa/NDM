@@ -50,6 +50,9 @@ jobs:
       - name: Frontend build
         run: pnpm build
 
+      - name: RSS confirmation and selection tests
+        run: node --experimental-strip-types --test scripts/rss.test.mjs
+
       - name: Release version consistency
         run: node scripts/verify-release.mjs
 
