@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -27,11 +28,13 @@ let phase = 1;
 let child;
 let received = 0;
 let torrentRequests = 0;
+let lastFeedRequest = 0;
 
 const item = (id, title, link) =>
   `<item><guid>${id}</guid><title>${title}</title><enclosure type="${link.endsWith('.torrent') ? 'application/x-bittorrent' : 'application/octet-stream'}" url="${link}"/></item>`;
 const server = createServer((req, res) => {
   if (req.url === '/feed' || req.url === '/empty') {
+    if (req.url === '/empty') lastFeedRequest = phase;
     const entries = req.url === '/feed' ? [
       item('old', 'Show E00 1080p', '/old.bin'),
       item('new', 'Show E01 1080p', '/new.bin'),
@@ -156,8 +159,16 @@ try {
       assert.deepEqual(multi.result, [[{ status: 'paused' }], [{ status: 'paused' }]]);
       console.log('PASS  RPC with extension integration off, headers, file bytes, batch, magnet, torrent and multicall');
     }
-    await until('scheduled RSS refresh', () => read(feedFile).feeds.every(f => f.lastChecked));
-    rss = read(feedFile);
+    // Poll the server first. On Windows, reading rss.json while NDM is replacing
+    // it can make the test itself block a legitimate update.
+    await until('scheduled RSS requests', () => lastFeedRequest === phase);
+    await until('saved RSS refresh', async () => {
+      await delay(500);
+      const saved = read(feedFile);
+      if (!saved.feeds.every(f => f.lastChecked)) return false;
+      rss = saved;
+      return true;
+    });
     assert.equal(torrentRequests, phase);
     if (phase === 1) {
       assert.match(rss.feeds[0].lastError, /503/);
@@ -189,5 +200,7 @@ try {
   const target = realpathSync(temp);
   assert.equal(dirname(target), realpathSync(tmpdir()));
   assert.match(basename(target), /^ndm-integrations-[\w-]+$/);
-  rmSync(target, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 });
+  // WebView2 can keep writing cache files briefly after the parent process exits.
+  await delay(1500);
+  await rm(target, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 });
 }

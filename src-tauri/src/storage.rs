@@ -300,17 +300,35 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(windows)]
 fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+    };
     #[link(name = "kernel32")]
     extern "system" {
         fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     }
     let from: Vec<_> = from.as_os_str().encode_wide().chain(Some(0)).collect();
     let to: Vec<_> = to.as_os_str().encode_wide().chain(Some(0)).collect();
-    // Both null-terminated UTF-16 buffers remain alive for the synchronous call.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 1 | 8) } == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
+    // An open reader can briefly block replacement on Windows. Retry only the rename,
+    // never the caller's edit (which can already have enqueued an RSS download).
+    let mut delays = [5, 10, 20, 40, 80, 160].into_iter();
+    loop {
+        // Both null-terminated UTF-16 buffers remain alive for the synchronous call.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 1 | 8) } != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        let code = error.raw_os_error().map(|n| n as u32);
+        if !matches!(
+            code,
+            Some(ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)
+        ) {
+            return Err(error);
+        }
+        let Some(ms) = delays.next() else {
+            return Err(error);
+        };
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 }
 
@@ -323,6 +341,35 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ndm-storage-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn atomic_write_survives_a_brief_reader_and_preserves_a_locked_original() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = test_dir();
+        let path = dir.join("rss.json");
+        atomic_write(&path, b"before").unwrap();
+        let reader = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ, without FILE_SHARE_DELETE
+                .open(&path)
+                .unwrap()
+        };
+        let short = reader();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            drop(short);
+        });
+        atomic_write(&path, b"after").unwrap();
+        closer.join().unwrap();
+        let held = reader();
+        assert!(atomic_write(&path, b"blocked").is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&path).unwrap(), b"after");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
