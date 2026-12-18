@@ -5,6 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
+        请描述具体操作和现象。只重复标题会被标记为待补充，编辑正文后会自动重新分类。
         提交前请先升级到[最新版本](https://github.com/fttawa/NDM/releases/latest)，并搜索是否已有相同的 issue。
         **请勿粘贴 Cookie、密码或带签名的私人下载链接**，issue 内容所有人可见。
   - type: dropdown

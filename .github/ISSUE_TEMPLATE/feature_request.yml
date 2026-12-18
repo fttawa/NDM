@@ -4,7 +4,7 @@ labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
-      value: 提交前请先搜索是否已有相同的建议。每个 issue 只写一项建议，便于跟进。
+      value: 提交前请先搜索是否已有相同的建议。请分别说明遇到的困难和希望的改动。重复填写同一句话会被标记为待补充，编辑正文后会自动重新分类。
   - type: textarea
     id: scenario
     attributes:

@@ -1,0 +1,27 @@
+name: Issue triage
+on:
+  issues:
+    types: [opened, edited, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-triage-${{ github.event.issue.number || 'preview' }}
+  cancel-in-progress: false
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: node --test .github/triage.test.mjs
+      - name: Apply labels (manual runs only preview)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/triage.mjs
