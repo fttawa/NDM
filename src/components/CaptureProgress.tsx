@@ -60,6 +60,10 @@ export function CaptureProgress({ initial, onClose }: { initial: Task; onClose: 
   }, [task.status, autoClose, onClose]);
 
   const done = task.status === "completed";
+  const revealFolder = async () => {
+    await api.reveal(task.id);
+    if (done) onClose();
+  };
   const pct = percent(done ? task.total ?? 0 : task.downloaded, task.total);
   const remaining = task.total ? task.total - task.downloaded : NaN;
 
@@ -119,7 +123,7 @@ export function CaptureProgress({ initial, onClose }: { initial: Task; onClose: 
             {task.error}
           </div>
         ) : (
-          <button className="cp-path" onClick={() => api.reveal(task.id)} title="打开所在文件夹">
+          <button className="cp-path" onClick={revealFolder} title="打开所在文件夹">
             <FolderOpen size={14} />
             <span className="mono">
               {task.saveDir}
@@ -147,7 +151,7 @@ export function CaptureProgress({ initial, onClose }: { initial: Task; onClose: 
         </label>
         {done ? (
           <>
-            <button className="btn glass" onClick={() => api.reveal(task.id)}>
+            <button className="btn glass" onClick={revealFolder}>
               <FolderOpen size={15} /> 文件夹
             </button>
             <button
