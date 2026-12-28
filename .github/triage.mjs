@@ -28,7 +28,9 @@ export function classify({title, body}) {
     const scenario = value('使用场景'), solution = value('希望怎么做');
     const extra = value('补充信息');
     const informativeExtra = !repeated(extra) && extra !== scenario && extra !== solution;
-    incomplete = !informativeExtra && (missing(scenario) || missing(solution) || scenario === solution);
+    // Some authors describe both the problem and the request in one field (#16).
+    const combined = [scenario, solution].some(s => !repeated(s) && s.length >= 40 && /希望|建议|能否|能不能|可否|期望/.test(s));
+    incomplete = !informativeExtra && !(combined && scenario !== solution) && (missing(scenario) || missing(solution) || scenario === solution);
   } else if (fields.has('问题与复现步骤') || fields.has('哪个部分出了问题')) {
     type = 'bug';
     incomplete = repeated(value('问题与复现步骤')) && repeated(value('诊断信息'));
