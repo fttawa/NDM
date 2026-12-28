@@ -198,6 +198,7 @@ pub fn run() {
             commands::bt_defaults,
             commands::bt_metadata,
             commands::get_settings,
+            commands::foreground_clipboard,
             aria2::aria2_settings,
             aria2::set_aria2,
             startup::get_startup,

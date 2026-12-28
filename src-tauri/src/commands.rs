@@ -12,6 +12,14 @@ use tauri_plugin_opener::OpenerExt;
 type M<'a> = State<'a, Arc<Manager>>;
 
 #[tauri::command]
+pub fn foreground_clipboard(app: AppHandle, m: M) {
+    let settings = m.settings();
+    if settings.clipboard_watch && settings.clipboard_foreground {
+        crate::show_main(&app);
+    }
+}
+
+#[tauri::command]
 pub fn get_tasks(m: M) -> Vec<Task> {
     m.snapshot()
 }

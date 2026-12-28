@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AddTaskModal, ConfirmRemoveModal, RefreshLinkModal } from "./components/Modals";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, TitleBar, Toast } from "./components/Shell";
@@ -24,7 +24,6 @@ export default function App() {
   const settingsTab = view === "settings" ? "general" : view === "bt-settings" ? "bt" : view === "schedule" ? "schedule" : null;
   const settings = useStore((s) => s.settings);
   const openAdd = useStore((s) => s.openAdd);
-  const lastClip = useRef<string | null>(null);
   // 实际生效的窗口材质：最大化时后端会把亚克力临时换成云母
   const [effectiveGlass, setEffectiveGlass] = useState<Settings["glass"] | null>(null);
 
@@ -47,28 +46,40 @@ export default function App() {
     root.dataset.env = isTauri ? "app" : "web";
   }, [settings?.glass, settings?.theme, effectiveGlass]);
 
-  // 剪贴板监听：窗口获得焦点时检测新的下载链接
+  // 默认仅在聚焦时读取，用户主动开启前台提醒后也响应后台剪贴板变更。
   useEffect(() => {
     if (!settings?.clipboardWatch) return;
-    const check = async () => {
+    let disposed = false;
+    let generation = 0;
+    let last = "";
+    const foreground = settings.clipboardForeground;
+    const check = async (baseline = false) => {
+      const request = ++generation;
       const text = (await readClipboard()).trim();
-      if (lastClip.current === null) {
-        lastClip.current = text; // 启动时的剪贴板内容不触发
-        return;
-      }
-      if (!text || text === lastClip.current) return;
-      lastClip.current = text;
+      if (disposed || request !== generation) return;
       // 从 RPC 设置复制到脚本的本机接口地址不应弹出新建下载窗口。
-      if (/^http:\/\/127\.0\.0\.1:\d+\/jsonrpc$/i.test(text)) return;
+      const links = extractUrls(text).filter(u => !/^http:\/\/127\.0\.0\.1:\d+\/jsonrpc$/i.test(u));
+      const signature = links.join("\n");
+      if (signature === last) return;
+      last = signature;
+      if (baseline || !links.length) return;
       const s = useStore.getState();
-      if (s.addOpen || s.refreshId) return;
-      const urls = extractUrls(text).filter((u) => !s.tasks.some((t) => t.url === u));
-      if (urls.length) openAdd(urls.join("\n"));
+      if (s.addOpen || s.refreshId || s.confirmIds || document.querySelector(".modal-mask")) return;
+      const urls = links.filter((u) => !s.tasks.some((t) => t.url === u));
+      if (!urls.length) return;
+      openAdd(urls.join("\n"));
+      if (foreground && !document.hasFocus()) await api.foregroundClipboard();
     };
-    check();
-    window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
-  }, [settings?.clipboardWatch, openAdd]);
+    const changed = () => void check();
+    void check(true);
+    const off = foreground ? api.onClipboardChanged(changed) : null;
+    window.addEventListener("focus", changed);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", changed);
+      void off?.then(unlisten => unlisten());
+    };
+  }, [settings?.clipboardWatch, settings?.clipboardForeground, openAdd]);
 
   // 快捷键：Ctrl+N 新建，非输入框内 Ctrl+V 直接粘贴链接
   useEffect(() => {

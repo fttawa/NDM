@@ -804,11 +804,27 @@ impl Manager {
             HashMap::new();
         let mut tick = 0u64;
         let mut was_active = false;
+        let mut clipboard_seq = None;
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
             tick += 1;
             self.schedule_tick();
             self.completion_tick();
+            let watching = {
+                let s = self.settings.read();
+                s.clipboard_watch && s.clipboard_foreground
+            };
+            if watching {
+                // The first sample is a baseline. Never broadcast clipboard contents.
+                let seq = unsafe {
+                    windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber()
+                };
+                if seq != 0 && clipboard_seq.replace(seq).is_some_and(|old| old != seq) {
+                    let _ = self.app.emit_to("main", "ndm://clipboard-changed", ());
+                }
+            } else {
+                clipboard_seq = None;
+            }
             let actives: Vec<(String, Arc<ActiveRt>)> = self
                 .active
                 .lock()

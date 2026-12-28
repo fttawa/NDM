@@ -57,6 +57,7 @@ export interface Settings {
   userAgent: string;
   notify: boolean;
   clipboardWatch: boolean;
+  clipboardForeground: boolean;
   closeToTray: boolean;
   resumeOnStart: boolean;
   glass: "acrylic" | "mica" | "none";
@@ -271,6 +272,8 @@ export interface RssItem {
 }
 
 export const api = {
+  onClipboardChanged: (cb: () => void) => backend.on("ndm://clipboard-changed", cb),
+  foregroundClipboard: () => backend.call<void>("foreground_clipboard"),
   rssFeeds: () => backend.call<RssFeed[]>("rss_feeds"),
   rssSave: (feed: RssFeed) => backend.call<RssFeed>("rss_save", { feed }),
   rssDelete: (id: string) => backend.call<void>("rss_delete", { id }),
@@ -446,6 +449,7 @@ function createMock(): Backend {
     updateMirrors: true,
     notify: true,
     clipboardWatch: true,
+    clipboardForeground: false,
     closeToTray: true,
     resumeOnStart: true,
     glass: "acrylic",

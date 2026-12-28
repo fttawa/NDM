@@ -155,6 +155,7 @@ pub struct Settings {
     pub user_agent: String,
     pub notify: bool,
     pub clipboard_watch: bool,
+    pub clipboard_foreground: bool,
     pub close_to_tray: bool,
     pub resume_on_start: bool,
     /// acrylic | mica | none
@@ -189,6 +190,7 @@ impl Default for Settings {
             user_agent: String::new(),
             notify: true,
             clipboard_watch: true,
+            clipboard_foreground: false,
             close_to_tray: true,
             resume_on_start: true,
             glass: "acrylic".into(),

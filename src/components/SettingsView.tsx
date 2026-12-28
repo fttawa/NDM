@@ -22,7 +22,7 @@ import { bytes, dateTime } from "../lib/format";
 
 const settingLabels: Record<keyof Settings, string> = {
   downloadDir: "默认下载目录", maxConcurrent: "同时下载任务数", connections: "每任务连接数",
-  speedLimit: "全局限速", userAgent: "User-Agent", notify: "完成通知", clipboardWatch: "剪贴板监听",
+  speedLimit: "全局限速", userAgent: "User-Agent", notify: "完成通知", clipboardWatch: "剪贴板监听", clipboardForeground: "剪贴板前台提醒",
   closeToTray: "关闭到托盘", resumeOnStart: "启动时继续下载", glass: "窗口材质", theme: "界面风格",
   browserIntegration: "浏览器集成", captureConfirm: "下载确认框", proxyMode: "代理模式", proxyUrl: "代理地址", overclock: "连接超频",
   bt: "BT 下载配置",
@@ -314,6 +314,11 @@ export function SettingsView() {
                 <Clipboard size={14} /> 监听剪贴板中的下载链接
               </span>
               <Switch checked={settings.clipboardWatch} onChange={(v) => set("clipboardWatch", v)} />
+            </label>
+            <label className="set-row">
+              <span><Clipboard size={14} /> 复制下载链接时将新建任务窗口带到前台</span>
+              <Switch label="复制下载链接时将新建任务窗口带到前台" disabled={!settings.clipboardWatch}
+                checked={settings.clipboardWatch && settings.clipboardForeground} onChange={(v) => set("clipboardForeground", v)} />
             </label>
             <label className="set-row">
               <span>

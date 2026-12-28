@@ -14,7 +14,7 @@ import {
   RotateCw,
   Trash2,
 } from "lucide-react";
-import { memo, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { api, type Segment, type Status, type Task } from "../lib/api";
 import { bytes, dateTime, eta, percent, speed } from "../lib/format";
 import { useStore } from "../store";
@@ -134,6 +134,25 @@ function TaskCardInner({ task, compact = false }: { task: Task; compact?: boolea
   const canPause = task.status === "active" || task.status === "waiting";
   const canResume = task.status === "paused" || task.status === "error";
 
+  // 详情抽屉的遮罩会挡住第二次点击，仅已完成任务延迟打开详情。
+  const pending = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(pending.current), [task.id, task.status, selecting]);
+  const activate = (e: React.MouseEvent) => {
+    window.clearTimeout(pending.current);
+    if (selecting) return toggleCheck(task.id, e.shiftKey);
+    if (task.status !== "completed" || !e.detail) return select(task.id);
+    if (e.detail === 2 && pending.current !== undefined) {
+      pending.current = undefined;
+      void api.openFile(task.id).catch(error => useStore.getState().showToast(String(error)));
+      return;
+    }
+    pending.current = window.setTimeout(() => {
+      pending.current = undefined;
+      const state = useStore.getState();
+      if (!state.selectedId && !state.checked.length && !state.addOpen && !state.confirmIds) select(task.id);
+    }, 350);
+  };
+
   const stop = (fn: () => void) => (e: React.MouseEvent) => {
     e.stopPropagation();
     fn();
@@ -142,7 +161,7 @@ function TaskCardInner({ task, compact = false }: { task: Task; compact?: boolea
   return (
     <div
       className={`task-card glass st-${task.status} ${compact ? "compact" : ""} ${checked ? "checked" : ""} ${selecting ? "selecting" : ""}`}
-      onClick={(e) => (selecting ? toggleCheck(task.id, e.shiftKey) : select(task.id))}
+      onClick={activate}
     >
       <div className="task-head">
         <div className="task-icon">
