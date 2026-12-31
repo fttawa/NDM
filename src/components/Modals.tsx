@@ -233,11 +233,27 @@ export function ConfirmRemoveModal() {
   const ask = useStore((s) => s.askRemove);
   const select = useStore((s) => s.select);
   const tasks = useStore((s) => s.tasks);
-  const [del, setDel] = useState(false);
-  const close = () => ask(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const close = () => { if (!busy) ask(null); };
   const names = tasks.filter((t) => ids?.includes(t.id)).map((t) => t.fileName);
 
-  useEffect(() => setDel(false), [ids]);
+  useEffect(() => setError(""), [ids]);
+
+  const remove = async (deleteFiles: boolean) => {
+    if (!ids?.length || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.remove(ids, deleteFiles);
+      select(null);
+      ask(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Modal open={!!ids} onClose={close} width={440}>
@@ -250,23 +266,21 @@ export function ConfirmRemoveModal() {
           <p className="muted ellipsis">{names.length === 1 ? names[0] : `${names.length} 个任务`}</p>
         </div>
       </div>
-      <label className="check-row">
-        <Switch checked={del} onChange={setDel} />
-        <span>同时删除已下载的文件</span>
-      </label>
+      <p className="muted small">仅移除记录会保留本地文件。选择「删除任务和文件」会同时删除已下载的内容，此操作无法撤销。</p>
+      {error && <p className="err small" role="alert">{error}</p>}
       <div className="modal-foot">
-        <button className="btn glass" onClick={close}>
+        <button className="btn glass" disabled={busy} onClick={close} autoFocus>
           取消
+        </button>
+        <button className="btn glass" disabled={busy} onClick={() => void remove(false)}>
+          仅移除记录
         </button>
         <button
           className="btn danger-solid"
-          onClick={async () => {
-            if (ids) await api.remove(ids, del);
-            select(null);
-            close();
-          }}
+          disabled={busy}
+          onClick={() => void remove(true)}
         >
-          删除
+          删除任务和文件
         </button>
       </div>
     </Modal>
