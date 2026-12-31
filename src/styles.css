@@ -2290,6 +2290,7 @@ details:not(.download-more)[open]::details-content {
 .rss-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rss-title b { font-size: 15px; }
 .rss-head .toolbar-actions { flex-wrap: nowrap; align-items: center; }
+.rss-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .rss-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .rss-bar .check-row { white-space: nowrap; }
 .rss-bar .btn { margin-left: auto; }

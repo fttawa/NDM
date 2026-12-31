@@ -2,19 +2,27 @@ import { useEffect, useState } from "react";
 import { Download, FolderOpen, Pencil, Plus, RefreshCw, RotateCcw, Rss, Trash2, X } from "lucide-react";
 import { api, pickDirectory, type RssFeed, type RssItem } from "../lib/api";
 import { ago, bytes, dateTime } from "../lib/format";
-import { deleteSubscription, pendingSelection, remainingSelection } from "../lib/rss";
+import { deleteSubscription, pendingSelection, remainingSelection, visibleRssItems, visibleSelection } from "../lib/rss";
 import { useStore } from "../store";
 import { Modal } from "./Modals";
-import { Switch } from "./ui";
+import { Segmented, Switch } from "./ui";
 
 const blank: RssFeed = { id: "", name: "", url: "", saveDir: "", enabled: true, autoDownload: false, include: "", exclude: "", regex: false, interval: 30, lastChecked: null, lastError: null };
 
 export function RssView() {
+  const [onlyMatched, setOnlyMatched] = useState(() => {
+    try { return localStorage.getItem("ndm.rssOnlyMatched") === "1"; }
+    catch { return false; }
+  });
   const [feeds, setFeeds] = useState<RssFeed[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const [editing, setEditing] = useState<RssFeed | null>(null);
   const [now, setNow] = useState(Date.now());
 
+  useEffect(() => {
+    try { localStorage.setItem("ndm.rssOnlyMatched", onlyMatched ? "1" : "0"); }
+    catch { /* 本地存储不可用时仍可在当前页面筛选 */ }
+  }, [onlyMatched]);
   useEffect(() => {
     api.rssFeeds().then(setFeeds).catch(() => {});
     const off = api.onRss(setFeeds);
@@ -36,14 +44,14 @@ export function RssView() {
           <span className={`small ${f.lastError ? "err" : "muted"}`}>{f.lastError ? "刷新失败" : !f.enabled ? "已停用" : f.autoDownload ? "自动下载" : "仅浏览"}</span>
         </button>)}
       </nav>
-      <FeedItems key={`${feed.id}|${feed.url}`} feed={feed} now={now} edit={() => setEditing({ ...feed })} />
+      <FeedItems key={`${feed.id}|${feed.url}`} feed={feed} now={now} edit={() => setEditing({ ...feed })} onlyMatched={onlyMatched} setOnlyMatched={setOnlyMatched} />
     </div>}
     <FeedEditor feed={editing} onClose={() => setEditing(null)} onSaved={(f) => { setEditing(null); setCurrent(f.id); }} />
   </div>;
 }
 
 // 每个订阅有自己的加载与勾选状态。切换订阅时，旧请求的结果不会覆盖新列表。
-function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () => void }) {
+function FeedItems({ feed, now, edit, onlyMatched, setOnlyMatched }: { feed: RssFeed; now: number; edit: () => void; onlyMatched: boolean; setOnlyMatched: (value: boolean) => void }) {
   const toast = useStore((s) => s.showToast);
   const [items, setItems] = useState<RssItem[] | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -103,7 +111,12 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
     catch (e) { toast(String(e)); }
     finally { setAction(null); }
   };
-  const pending = pendingSelection(items ?? [], checked);
+  const visible = visibleRssItems(items ?? [], onlyMatched);
+  const selected = visibleSelection(visible, checked);
+  const pending = pendingSelection(visible, selected);
+  useEffect(() => {
+    setChecked((old) => visibleSelection(visibleRssItems(items ?? [], onlyMatched), old));
+  }, [items, onlyMatched]);
 
   return <section className="tile glass rss-items">
         <div className="rss-head">
@@ -115,14 +128,20 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
           </div>
         </div>
         {(error || feed.lastError) && <p className="err small" role="alert">{error || feed.lastError}</p>}
+        <div className="rss-filter">
+          <Segmented value={onlyMatched ? "matched" : "all"} onChange={(value) => setOnlyMatched(value === "matched")}
+            options={[{ value: "all", label: "全部" }, { value: "matched", label: "仅看匹配" }]} />
+          {items && <span className="muted small">显示 {visible.length} / {items.length} 个条目</span>}
+        </div>
         {items === null ? <p className="muted small">加载中…</p> : !items.length ? <p className="muted small">没有条目</p> : <>
           <div className="rss-bar">
             <label className="check-row"><input type="checkbox" disabled={busy || pending.disabled} checked={pending.allChecked} onChange={() => setChecked(pending.toggle())} /><span>全选未添加</span></label>
             <span className="muted small">{items.length} 个条目 · {items.filter((i) => i.matched).length} 个符合规则</span>
-            <button className="btn primary" disabled={busy || !checked.size} onClick={() => void download([...checked])}><Download size={15} /> 下载选中{checked.size ? `（${checked.size}）` : ""}</button>
+            <button className="btn primary" disabled={busy || !selected.size} onClick={() => void download([...selected])}><Download size={15} /> 下载选中{selected.size ? `（${selected.size}）` : ""}</button>
           </div>
-          <ul className="rss-list">{items.map((i) => <li key={i.key} className={i.downloaded ? "done" : ""}>
-            <input type="checkbox" aria-label={i.title} disabled={busy || !i.link} checked={checked.has(i.key)} onChange={() => { const next = new Set(checked); if (next.has(i.key)) next.delete(i.key); else next.add(i.key); setChecked(next); }} />
+          {!visible.length && <p className="muted small">没有符合当前过滤规则的条目，可切换到「全部」查看。</p>}
+          <ul className="rss-list">{visible.map((i) => <li key={i.key} className={i.downloaded ? "done" : ""}>
+            <input type="checkbox" aria-label={i.title} disabled={busy || !i.link} checked={selected.has(i.key)} onChange={() => { const next = new Set(selected); if (next.has(i.key)) next.delete(i.key); else next.add(i.key); setChecked(next); }} />
             <div className="rss-item-main">
               {i.page ? <a className="ellipsis" href={i.page} onClick={(e) => { e.preventDefault(); void api.openUrl(i.page!); }}>{i.title}</a> : <span className="ellipsis">{i.title}</span>}
               <span className="muted small">{[i.published && dateTime(i.published), i.size && bytes(i.size), !i.link ? "无下载链接" : i.torrent ? "BT" : "文件", i.downloaded && "已添加"].filter(Boolean).join(" · ")}</span>

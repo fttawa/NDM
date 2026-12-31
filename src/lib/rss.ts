@@ -1,5 +1,14 @@
 import type { RssFeed, RssItem } from "./api";
 
+export function visibleRssItems(items: RssItem[], onlyMatched: boolean) {
+  return onlyMatched ? items.filter((item) => item.matched) : items;
+}
+
+// 下载时也按当前列表限制勾选，切换筛选或修改规则后不会提交隐藏条目。
+export function visibleSelection(items: RssItem[], checked: Set<string>) {
+  return new Set(items.filter((item) => item.link && checked.has(item.key)).map((item) => item.key));
+}
+
 // 浏览器的确认框同步返回，Tauri 的对话框插件返回 Promise。只接受明确的确认。
 export async function deleteSubscription(
   feed: Pick<RssFeed, "id" | "name" | "url">,
