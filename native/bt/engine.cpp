@@ -45,6 +45,8 @@ json details_for(lt::torrent_info const& ti, int version) {
 
 std::vector<char> cache_metadata(lt::add_torrent_params params, std::vector<lt::announce_entry> const& original) {
     if (!params.ti) return {};
+    // Output names belong to this task, never to the cached torrent identity.
+    params.renamed_files.clear();
     // Supplemental trackers are settings, not part of the saved torrent identity.
     params.trackers.clear(); params.tracker_tiers.clear();
     for (auto const& tracker : original) { params.trackers.push_back(tracker.url); params.tracker_tiers.push_back(tracker.tier); }
@@ -134,6 +136,7 @@ void run(json const& config, Input& input) {
     int version = config.value("version", hash.size() == 64 ? 2 : 1);
     auto directory = config.at("directory").get<std::string>();
     auto root = fs::u8path(directory);
+    auto owned = config.value("ownedOutput", json(nullptr));
     auto params = lt::parse_magnet_uri(config.at("url").get<std::string>());
     auto peers = params.peers;
     if (!config.value("metainfo", std::string{}).empty()) {
@@ -143,9 +146,19 @@ void run(json const& config, Input& input) {
         auto details = details_for(*from_file.ti, version);
         if (details["infoHash"] != hash || details["version"] != version)
             throw std::runtime_error("Cached torrent hash mismatch");
-        safe_output(root, details, hash);
+        safe_output(root, details, hash, owned);
         params = std::move(from_file);
         params.file_priorities.assign(params.ti->num_files(), lt::dont_download);
+    }
+    if (!owned.is_null()) {
+        if (!params.ti) throw std::runtime_error("Mapped torrent output requires verified metadata");
+        params.renamed_files.clear();
+        std::size_t content_index = 0;
+        auto const& layout = params.ti->layout();
+        for (auto index : layout.file_range()) {
+            if (layout.file_flags(index) & lt::file_storage::flag_pad_file) continue;
+            params.renamed_files[index] = owned.at("files").at(content_index++).get<std::string>();
+        }
     }
     auto s = settings(config.value("localTest", false));
     s.set_int(lt::settings_pack::download_rate_limit, rate(config.value("limit", json(0))));
@@ -237,7 +250,7 @@ void run(json const& config, Input& input) {
                 if (!bt.value("dht", true)) dht_nodes = 0;
                 apply_torrent_settings(); details_at = Clock::time_point::min();
             } else if (command.at("type") == "start" && metadata_sent && !authorized) {
-                safe_output(root, details, hash);
+                safe_output(root, details, hash, owned);
                 handle.prioritize_files(std::vector<lt::download_priority_t>(handle.torrent_file()->num_files(), lt::default_priority));
                 handle.unset_flags(lt::torrent_flags::upload_mode);
                 connect(); authorized = true;

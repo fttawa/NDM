@@ -18,6 +18,7 @@ mod storage;
 mod system_proxy;
 mod telemetry;
 mod torrent;
+mod torrent_output;
 mod updater;
 mod user_agent;
 mod util;

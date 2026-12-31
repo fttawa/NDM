@@ -28,6 +28,8 @@ pub struct Feed {
     pub url: String,
     /// 为空时使用全局下载目录
     pub save_dir: String,
+    /// 按订阅名称在保存目录下创建子目录，默认关闭。
+    pub subfolder: bool,
     pub enabled: bool,
     pub auto_download: bool,
     /// 包含规则：关键词模式下以空格分隔、需全部出现；正则模式下为一个正则。为空表示全部
@@ -53,6 +55,7 @@ impl Default for Feed {
             name: String::new(),
             url: String::new(),
             save_dir: String::new(),
+            subfolder: false,
             enabled: true,
             auto_download: false,
             include: String::new(),
@@ -64,6 +67,31 @@ impl Default for Feed {
             initialized: false,
             seen: Vec::new(),
         }
+    }
+}
+
+impl Feed {
+    fn download_directory(&self, default: &str) -> Result<String, String> {
+        let root = if self.save_dir.trim().is_empty() {
+            default
+        } else {
+            &self.save_dir
+        };
+        if !self.subfolder {
+            return Ok(root.into());
+        }
+        if self.name.trim().is_empty() {
+            return Err("无法确定订阅文件夹名称，请编辑订阅填写名称".into());
+        }
+        let mut name = crate::util::sanitize(&self.name);
+        // Windows 设备名不能用作目录名，加前缀后仍可按订阅名称归档。
+        if crate::torrent::validate_relative(std::path::Path::new(&name)).is_err() {
+            name = format!("_{name}");
+        }
+        Ok(std::path::Path::new(root)
+            .join(name)
+            .to_string_lossy()
+            .into_owned())
     }
 }
 
@@ -368,17 +396,16 @@ impl Saved {
         item: &Item,
         hash: Option<String>,
         auto: bool,
-        enqueue: impl FnOnce(Option<String>) -> Result<bool, String>,
+        enqueue: impl FnOnce(&Feed) -> Result<bool, String>,
     ) -> Result<bool, String> {
-        let current = self.current(feed)?;
+        let current = self.current(feed)?.clone();
         if auto
             && (!current.enabled
                 || !current.auto_download
-                || !Rule::new(current)?.matches(&item.title))
+                || !Rule::new(&current)?.matches(&item.title))
         {
             return Ok(false);
         }
-        let dir = Some(current.save_dir.clone()).filter(|d| !d.trim().is_empty());
         if auto && self.downloaded(feed, item) {
             return Ok(false);
         }
@@ -387,7 +414,7 @@ impl Saved {
             self.remember(feed, item, None);
             return Ok(false);
         }
-        let added = enqueue(dir)?;
+        let added = enqueue(&current)?;
         self.remember(feed, item, hash);
         Ok(added)
     }
@@ -535,6 +562,21 @@ impl Rss {
                 return Err(error);
             }
         };
+        // 首次订阅标题也用于默认的归档文件夹，必须在提交自动任务前确定。
+        let needs_title = {
+            let mut saved = self.saved.lock();
+            let current = saved.current(&feed)?;
+            current.subfolder && current.name.trim().is_empty()
+        };
+        if needs_title && !title.is_empty() {
+            self.change(|saved| {
+                let current = saved.current(&feed)?;
+                if current.name.trim().is_empty() {
+                    current.name.clone_from(&title);
+                }
+                Ok(())
+            })?;
+        }
         // 网络请求期间可能编辑了规则、关闭了自动下载或更换了订阅地址。
         let mut feed = self.saved.lock().current(&feed)?.clone();
         let fresh = observe(&mut feed, &items);
@@ -618,8 +660,8 @@ impl Rss {
             link
         };
         self.change(|saved| {
-            saved.submit(feed, item, hash_key, auto, |dir| {
-                options.save_dir = dir;
+            saved.submit(feed, item, hash_key, auto, |current| {
+                options.save_dir = Some(current.download_directory(&mgr.settings().download_dir)?);
                 mgr.add_rss_task(url, options, auto)
             })
         })
@@ -1011,6 +1053,53 @@ mod tests {
     }
 
     #[test]
+    fn subscription_folders_are_opt_in_and_use_current_settings() {
+        let old: Feed =
+            serde_json::from_str(r#"{"name":"Series_A","saveDir":"D:/Videos"}"#).unwrap();
+        assert!(!old.subfolder);
+        assert_eq!(old.download_directory("D:/Downloads").unwrap(), "D:/Videos");
+        let mut feed = Feed {
+            subfolder: true,
+            ..old
+        };
+        assert_eq!(
+            PathBuf::from(feed.download_directory("D:/Downloads").unwrap()),
+            PathBuf::from("D:/Videos").join("Series_A")
+        );
+        feed.save_dir.clear();
+        assert_eq!(
+            PathBuf::from(feed.download_directory("D:/Downloads").unwrap()),
+            PathBuf::from("D:/Downloads").join("Series_A")
+        );
+        feed.name = "../Series/B".into();
+        let dir = PathBuf::from(feed.download_directory("D:/Downloads").unwrap());
+        assert_eq!(dir.parent().unwrap(), std::path::Path::new("D:/Downloads"));
+        feed.name = "CON".into();
+        assert!(feed
+            .download_directory("D:/Downloads")
+            .unwrap()
+            .ends_with("_CON"));
+
+        let original = subscription("edited");
+        let mut saved = Saved {
+            feeds: vec![original.clone()],
+            ..Default::default()
+        };
+        let (_, items) = parse(RSS.as_bytes(), BASE).unwrap();
+        saved.feeds[0].name = "New name".into();
+        saved.feeds[0].subfolder = true;
+        saved
+            .submit(&original, &items[0], None, false, |current| {
+                assert_eq!(
+                    PathBuf::from(current.download_directory("D:/Downloads").unwrap()),
+                    PathBuf::from("D:/Downloads").join("New name")
+                );
+                Ok(true)
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn validates_feed() {
         let mut feed = Feed {
             url: " https://example.com/rss ".into(),
@@ -1084,8 +1173,8 @@ mod tests {
             saved.remember(&feed, item, hash.clone());
             saved.feeds[0].save_dir = "D:/Archive".into();
             assert!(saved
-                .submit(&feed, item, hash.clone(), false, |dir| {
-                    assert_eq!(dir.as_deref(), Some("D:/Archive"));
+                .submit(&feed, item, hash.clone(), false, |current| {
+                    assert_eq!(current.download_directory("default").unwrap(), "D:/Archive");
                     Ok(true)
                 })
                 .unwrap());

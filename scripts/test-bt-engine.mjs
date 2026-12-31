@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, openSync, writeSync, closeSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, openSync, writeSync, closeSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,18 +18,21 @@ const seeder = path.join(root, '.native-build/build/bin/ndm-bt-fixture.exe');
 
 class Process {
   constructor(exe, args = []) {
+    this.label = `${path.basename(exe)} ${args.join(' ')}`.trim();
+    this.lastEvent = null; this.lastCommand = null;
     this.child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     this.pending = []; this.events = []; this.stderr = ''; this.exited = false;
     this.child.stderr.on('data', b => { this.stderr += b; if (process.env.NDM_BT_TEST_TRACE) console.log(b.toString()); });
     this.child.stdin.on('error', () => {});
     createInterface({ input: this.child.stdout }).on('line', line => {
       const event = JSON.parse(line);
+      this.lastEvent = event.type;
       if (process.env.NDM_BT_TEST_TRACE) console.log(JSON.stringify({ ...event, metainfo: event.metainfo ? '(cached)' : undefined }));
       if (this.pending.length) this.pending.shift()(event); else this.events.push(event);
     });
     this.done = new Promise(resolve => this.child.on('close', code => { this.exited = true; this.code = code; resolve(code); }));
   }
-  send(event) { this.child.stdin.write(JSON.stringify(event) + '\n'); }
+  send(event) { this.lastCommand = event.type; this.child.stdin.write(JSON.stringify(event) + '\n'); }
   async next(timeout = 15000) {
     if (this.events.length) return this.events.shift();
     if (this.exited) throw Error(`Engine exited ${this.code}: ${this.stderr}`);
@@ -37,7 +40,7 @@ class Process {
     const event = await Promise.race([
       new Promise(r => { resolve = r; this.pending.push(r); }),
       this.done.then(code => { throw Error(`Engine exited ${code}: ${this.stderr}`); }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Engine event timed out')), timeout); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error(`${this.label} timed out after command ${this.lastCommand}, last event ${this.lastEvent}: ${this.stderr}`)), timeout); }),
     ]).finally(() => { clearTimeout(timer); this.pending = this.pending.filter(r => r !== resolve); });
     return event;
   }
@@ -56,11 +59,11 @@ async function fixture(mode, action, tracker) {
   try {
     const seed = new Process(seeder, [temp, mode, ...(tracker ? [tracker] : [])]); processes.push(seed);
     const info = await seed.next(); assert.equal(info.type, 'fixture');
-    assert.equal(info.version, mode === 'v2' ? 2 : 1);
-    assert.equal(info.total, 1572924);
+    assert.equal(info.version, mode.startsWith('v2') ? 2 : 1);
+    assert.equal(info.total, mode.endsWith('-single') ? 1048623 : 1572924);
     const start = (metainfo = '', limit = 0, directory = path.join(temp, 'download'), changes = {}) => {
       mkdirSync(directory, { recursive: true });
-      writeFileSync(path.join(directory, '.ndm-torrent'), info.infoHash);
+      if (!changes.ownedOutput) writeFileSync(path.join(directory, '.ndm-torrent'), info.infoHash);
       const p = new Process(engine); processes.push(p);
       p.send({ type: 'run', url: info.url, hash: info.infoHash, version: info.version,
         directory, metainfo, limit, localTest: true, ...changes });
@@ -71,6 +74,57 @@ async function fixture(mode, action, tracker) {
     await Promise.all(processes.map(p => p.close()));
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+for (const mode of ['v1-single', 'v2-single', 'hybrid-single', 'v2']) {
+  test(`${mode}: owned output uses final paths, resumes and keeps metadata outside downloads`, { timeout: 60000 }, async () => {
+    await fixture(mode, async ({temp, info, start}) => {
+      const directory = path.join(temp, 'shared');
+      mkdirSync(directory);
+      writeFileSync(path.join(directory, 'keep.txt'), 'user content');
+      const files = mode.endsWith('-single') ? ['Episode_01.bin'] : ['Series/a.bin', 'Series/sub/b.bin'];
+      const marker = path.join(temp, 'owner.json');
+      writeFileSync(marker, JSON.stringify({ hash: info.infoHash, directory, files }));
+      const ownedOutput = { marker, files };
+      const first = start(info.metainfo, 128 * 1024, directory, {ownedOutput});
+      let cached;
+      await until(first, (event) => {
+        if (event.type === 'metadata') cached = event.metainfo;
+        if (event.type === 'progress' && event.downloaded >= 65536) {
+          first.send({type:'stop'});
+          return true;
+        }
+        return false;
+      });
+      await until(first, event => event.type === 'stopped', false);
+      assert.equal(await first.done, 0);
+      const second = start(cached, 0, directory, {ownedOutput});
+      await until(second, event => event.type === 'complete');
+      assert.equal(await second.done, 0);
+      for (let i = 0; i < files.length; i++) {
+        assert.deepEqual(readFileSync(path.join(directory, files[i])), readFileSync(path.join(temp, 'seed', info.files[i])));
+      }
+      assert.deepEqual(readdirSync(directory).sort(), mode.endsWith('-single') ? ['Episode_01.bin','keep.txt'] : ['Series','keep.txt']);
+      const parsed = spawnSync(engine, {input:JSON.stringify({type:'inspect',metainfo:cached})+'\n', encoding:'utf8',windowsHide:true,timeout:15000});
+      assert.equal(parsed.status, 0, parsed.stdout + parsed.stderr);
+      assert.deepEqual(JSON.parse(parsed.stdout).files, info.files, 'Renamed output must not alter cached torrent metadata');
+      // The helper independently rejects tampered ownership records and junctions.
+      const wrong = start(cached, 0, directory, {ownedOutput:{marker,files:['outside.bin']}});
+      const error = await wrong.next();
+      assert.equal(error.type,'error');
+      assert.match(error.message, /ownership/);
+      assert.equal(await wrong.done, 1);
+      if (files.length === 1) {
+        const unrelated = path.join(temp, 'elsewhere'); mkdirSync(unrelated);
+        const linked = path.join(directory, 'linked'); symlinkSync(unrelated, linked, 'junction');
+        const linkedFiles = ['linked/target.bin'];
+        writeFileSync(marker, JSON.stringify({hash:info.infoHash,directory,files:linkedFiles}));
+        const blocked = start(cached, 0, directory, {ownedOutput:{marker,files:linkedFiles}});
+        const rejected = await blocked.next(); assert.equal(rejected.type,'error'); assert.match(rejected.message,/link|junction/);
+        assert.equal(await blocked.done,1);
+      }
+    });
+  });
 }
 
 test('BT settings: tracker-only discovery, live reconfiguration, telemetry and supplemental tracker isolation', { timeout: 60000 }, async () => {

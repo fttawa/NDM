@@ -16,6 +16,9 @@ pub const MAX_META: usize = 16 * 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub info_hash: String,
+    /// 新任务的文件归属记录保存在数据目录；缺省值沿用旧版独立文件夹布局。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_id: Option<String>,
     #[serde(default = "version_one")]
     pub version: u8,
     /// Cached metainfo is stored with the task in SQLite and backups.
@@ -105,6 +108,7 @@ pub fn magnet_source(url: &str) -> Result<(Source, String), String> {
     Ok((
         Source {
             info_hash: hash,
+            output_id: None,
             version,
             metainfo: vec![],
             files: vec![],
@@ -366,6 +370,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.version, 1);
+        assert!(old.output_id.is_none());
         validate_source(&old, &old.magnet_url()).unwrap();
     }
 

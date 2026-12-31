@@ -7,7 +7,7 @@ import { useStore } from "../store";
 import { Modal } from "./Modals";
 import { Segmented, Switch } from "./ui";
 
-const blank: RssFeed = { id: "", name: "", url: "", saveDir: "", enabled: true, autoDownload: false, include: "", exclude: "", regex: false, interval: 30, lastChecked: null, lastError: null };
+const blank: RssFeed = { id: "", name: "", url: "", saveDir: "", subfolder: false, enabled: true, autoDownload: false, include: "", exclude: "", regex: false, interval: 30, lastChecked: null, lastError: null };
 
 export function RssView() {
   const [onlyMatched, setOnlyMatched] = useState(() => {
@@ -120,7 +120,7 @@ function FeedItems({ feed, now, edit, onlyMatched, setOnlyMatched }: { feed: Rss
 
   return <section className="tile glass rss-items">
         <div className="rss-head">
-          <div className="rss-title"><b className="ellipsis">{feed.name || feed.url}</b><span className="muted small ellipsis">{feed.lastChecked ? `${ago(feed.lastChecked, now)}刷新` : "尚未刷新"} · 每 {feed.interval} 分钟 · 保存到 {feed.saveDir || "默认目录"}</span></div>
+          <div className="rss-title"><b className="ellipsis">{feed.name || feed.url}</b><span className="muted small ellipsis">{feed.lastChecked ? `${ago(feed.lastChecked, now)}刷新` : "尚未刷新"} · 每 {feed.interval} 分钟 · 保存到 {feed.saveDir || "默认目录"}{feed.subfolder ? ` / ${feed.name || "订阅名称"}` : ""}</span></div>
           <div className="toolbar-actions">
             <button className="btn glass" disabled={busy || items === null} onClick={() => void refresh()}><RefreshCw size={15} className={action === "refresh" ? "spin" : ""} /> 刷新</button>
             <button className="icon-btn ghost" title="编辑" aria-label="编辑订阅" disabled={busy} onClick={edit}><Pencil size={16} /></button>
@@ -171,6 +171,8 @@ function FeedEditor({ feed, onClose, onSaved }: { feed: RssFeed | null; onClose:
         <label className="field"><span>刷新间隔（分钟）</span><input className="input" type="number" min={5} max={1440} value={draft.interval} onChange={(e) => set({ interval: Number(e.target.value) })} /></label>
       </div>
       <label className="field"><span>保存目录</span><div className="rss-dir"><input className="input" value={draft.saveDir} placeholder="留空使用默认下载目录" onChange={(e) => set({ saveDir: e.target.value })} /><button type="button" className="btn glass" onClick={async () => { const d = await pickDirectory(draft.saveDir || undefined); if (d) set({ saveDir: d }); }}><FolderOpen size={15} /></button></div></label>
+      <label className="check-row"><Switch label="按订阅名称自动创建子文件夹" checked={draft.subfolder} onChange={(value) => set({ subfolder: value })} /><span>按订阅名称自动创建子文件夹</span></label>
+      {draft.subfolder && <p className="muted small">新任务保存到「{draft.saveDir || "默认下载目录"} / {draft.name || "订阅标题"}」。修改名称或保存目录后，已有任务仍使用原位置。</p>}
       <label className="check-row"><Switch label="启用定时刷新" checked={draft.enabled} onChange={(v) => set({ enabled: v })} /><span>启用定时刷新</span></label>
       <label className="check-row"><Switch label="自动下载符合规则的新条目" checked={draft.autoDownload} onChange={(v) => set({ autoDownload: v })} /><span>自动下载符合规则的新条目</span></label>
       <div className="field-grid">

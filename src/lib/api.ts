@@ -14,7 +14,7 @@ export interface Task {
   fileName: string;
   nameLocked: boolean;
   hls?: boolean;
-  torrent?: { infoHash: string; files: string[]; version?: number; fileSizes?: number[]; trackers?: string[]; private?: boolean; pieceLength?: number; pieceCount?: number } | null;
+  torrent?: { infoHash: string; outputId?: string; files: string[]; version?: number; fileSizes?: number[]; trackers?: string[]; private?: boolean; pieceLength?: number; pieceCount?: number } | null;
   saveDir: string;
   total: number | null;
   downloaded: number;
@@ -249,6 +249,7 @@ export interface RssFeed {
   name: string;
   url: string;
   saveDir: string;
+  subfolder: boolean;
   enabled: boolean;
   autoDownload: boolean;
   include: string;
@@ -428,7 +429,7 @@ function createMock(): Backend {
   let startup = false;
   let aria2: Aria2Config = { enabled: false, port: 6800, secret: "ndm-preview" };
   let telemetry: TelemetryStatus = { available: true, asked: false, consent: false };
-  let rssFeeds: RssFeed[] = [{ id: "demo", name: "示例订阅", url: "https://example.com/rss.xml", saveDir: "", enabled: true, autoDownload: true, include: "1080p", exclude: "", regex: false, interval: 30, lastChecked: Date.now() - 300000, lastError: null }];
+  let rssFeeds: RssFeed[] = [{ id: "demo", name: "示例订阅", url: "https://example.com/rss.xml", saveDir: "", subfolder: false, enabled: true, autoDownload: true, include: "1080p", exclude: "", regex: false, interval: 30, lastChecked: Date.now() - 300000, lastError: null }];
   const rssItems: RssItem[] = [
     { key: "1", title: "Show S01E03 1080p", link: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", page: "https://example.com/3", published: Date.now() - 3600000, size: 1.4e9, torrent: true, downloaded: false, matched: true },
     { key: "2", title: "Show S01E02 1080p", link: "https://example.com/2.torrent", page: null, published: Date.now() - 86400000, size: 1.3e9, torrent: true, downloaded: true, matched: true },

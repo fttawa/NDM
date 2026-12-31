@@ -167,7 +167,7 @@ export function AddTaskModal() {
           <div className="field-hint">{urls.length ? `识别到 ${urls.length} 个链接` : "未识别到链接"}</div>
         </div>}
 
-        {btMode && <p className="muted small field">BT 内容保存到独立文件夹，支持分片校验和续传，完成后自动停止做种。可在 BT 配置中设置 SOCKS5 代理。</p>}
+        {btMode && <p className="muted small field">单文件 BT 直接保存到所选目录，多文件种子保留文件夹结构。支持分片校验和续传，完成后自动停止做种。</p>}
         {!btMode && urls.length === 1 && <div className="field hls-options">
           <label className="set-row"><span>HLS / m3u8 视频</span>{autoHls ? <span className="pill">已识别</span> : <Switch checked={hlsMode} onChange={setHls} />}</label>
           {hlsMode && <>
@@ -200,7 +200,7 @@ export function AddTaskModal() {
           </div>
           {urls.length <= 1 && (
             <div className="field span-2">
-              <label>{btMode ? "任务文件夹名（可选）" : "文件名（可选）"}</label>
+              <label>{btMode ? "文件或文件夹名（可选）" : "文件名（可选）"}</label>
               <input className="input" placeholder="留空则自动识别" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
           )}

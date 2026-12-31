@@ -75,14 +75,14 @@ export function BtDetailView() {
       <section className="tile glass"><dl className="info-list bt-info">
         <dt>Info Hash</dt><dd className="mono bt-copy"><span>{source.infoHash}</span><button className="icon-btn ghost" aria-label="复制 Info Hash" onClick={() => action(async () => { await writeClipboard(source.infoHash); toast("Info Hash 已复制"); })}><Copy size={14} /></button></dd>
         <dt>磁力链接</dt><dd className="mono bt-copy"><span>{task.url}</span><button className="icon-btn ghost" aria-label="复制磁力链接" onClick={() => action(async () => { await writeClipboard(task.url); toast("磁力链接已复制"); })}><Copy size={14} /></button></dd>
-        <dt>内容目录</dt><dd className="mono">{task.saveDir}\{task.fileName}</dd>
+        <dt>保存位置</dt><dd className="mono">{task.saveDir}\{task.fileName}</dd>
         <dt>创建时间</dt><dd>{dateTime(task.createdAt)}</dd>
         {task.finishedAt && <><dt>完成时间</dt><dd>{dateTime(task.finishedAt)}</dd></>}
         <dt>连接方式</dt><dd>{live ? live.proxy ? "SOCKS5 代理" : "直接联网" : settings?.bt.proxy.enabled ? "SOCKS5 代理（待连接）" : "直接联网"} · {priv ? "仅使用种子原有 Tracker" : "种子 Tracker 与补充 Tracker 合并"}</dd>
       </dl></section>
     </>}
     {tab === "files" && <section className="tile glass bt-files">
-      <p className="muted small">{total ? "下载种子内的全部文件。进度按已完成的分片统计；暂停或重启后，继续下载时重新校验。" : "获取元数据后显示文件列表。"}</p>
+      <p className="muted small">{total ? `${source.outputId ? "以下为种子中的原始文件名，实际保存位置见概览。单文件资源直接保存，多文件资源保留目录结构。" : "下载种子内的全部文件，沿用创建任务时的目录。"}暂停或重启后，继续下载时重新校验。` : "获取元数据后显示文件列表。"}</p>
       {source.files.slice(page * 100, (page + 1) * 100).map((file, i) => {
         const index = page * 100 + i, size = source.fileSizes?.[index], done = completed ? size : live?.fileProgress[index];
         return <div className="bt-file-row" key={file}><div className="bt-file-name mono">{file}</div><div className="bt-file-meta muted small"><span>{size == null ? "大小待解析" : bytes(size)}</span><span>{done == null ? "待校验" : `${bytes(done)} · ${size ? Math.min(100, done / size * 100).toFixed(1) : "100"}%`}</span></div></div>;

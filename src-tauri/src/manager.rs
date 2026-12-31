@@ -412,7 +412,9 @@ impl Manager {
         if source.metainfo.is_empty() || source.file_sizes.len() == source.files.len() {
             return Ok(());
         }
-        let (new_source, _, _) = crate::libtorrent::inspect_for(&source.metainfo, source.version)?;
+        let (mut new_source, _, _) =
+            crate::libtorrent::inspect_for(&source.metainfo, source.version)?;
+        new_source.output_id.clone_from(&source.output_id);
         if new_source.info_hash != source.info_hash {
             return Err("BT 元数据哈希不匹配".into());
         }
@@ -1015,13 +1017,17 @@ impl Manager {
             } else {
                 url
             };
+            let custom_supplied = custom.is_some();
             let torrent = magnet.as_ref().map(|(source, _)| {
                 // 磁力重下沿用已验证过的种子元数据，避免丢失文件列表或重新等待元数据。
-                opts.torrent
+                let mut source = opts
+                    .torrent
                     .as_ref()
                     .or_else(|| restart.and_then(|index| tasks[index].torrent.as_ref()))
                     .unwrap_or(source)
-                    .clone()
+                    .clone();
+                source.output_id = Some(uuid::Uuid::new_v4().to_string());
+                source
             });
             if let Some(source) = torrent.as_ref() {
                 crate::torrent::validate_source(source, &url)?;
@@ -1066,7 +1072,9 @@ impl Manager {
                 torrent,
                 url,
                 file_name,
-                name_locked: locked,
+                // A magnet's display name may be a hash or an inaccurate dn parameter.
+                // Reserve the real content name after receiving metadata.
+                name_locked: locked && (magnet.is_none() || custom_supplied),
                 save_dir: save_dir.clone(),
                 total,
                 downloaded: 0,
@@ -1105,8 +1113,9 @@ impl Manager {
         }
         // 手动重下同一种子时复用任务 ID，按订阅当前目录为它分配新路径，保留原文件。
         // 等整个任务校验成功后再替换，始终保持同一哈希只有一个任务。
-        if let Some(index) = restart {
-            created[0].id = tasks.remove(index).id;
+        let replaced = restart.map(|index| tasks.remove(index));
+        if let Some(old) = &replaced {
+            created[0].id.clone_from(&old.id);
         }
         // 新任务放在最前面；文件名检查与插入在同一把锁内完成。
         for t in created.iter().rev() {
@@ -1114,6 +1123,9 @@ impl Manager {
         }
         drop(tasks);
         drop(active);
+        if let Some(old) = replaced.and_then(|t| t.torrent) {
+            crate::torrent_output::cleanup(&self.data_dir, &old);
+        }
         self.completion.lock().interrupt();
         self.persist();
         self.schedule();
@@ -1184,12 +1196,13 @@ impl Manager {
                 rt.cancel.cancel();
             }
         }
-        if delete_file {
+        if !removed.is_empty() {
             let me = self.clone();
             tauri::async_runtime::spawn(async move {
                 for t in removed {
                     // 等待下载线程释放文件句柄
-                    for _ in 0..100 {
+                    // The BT helper has up to eight seconds to flush and three to exit.
+                    for _ in 0..240 {
                         if !me.active.lock().contains_key(&t.id) {
                             break;
                         }
@@ -1199,11 +1212,18 @@ impl Manager {
                         continue;
                     }
                     if let Some(source) = &t.torrent {
-                        if let Err(e) =
-                            crate::torrent::delete_files(&t.save_dir, &t.file_name, source)
-                        {
-                            eprintln!("删除 BT 文件失败：{e}");
+                        if delete_file {
+                            if let Err(e) =
+                                crate::torrent_output::delete_task_files(&me.data_dir, &t)
+                            {
+                                eprintln!("删除 BT 文件失败：{e}");
+                            }
+                        } else {
+                            crate::torrent_output::cleanup(&me.data_dir, source);
                         }
+                        continue;
+                    }
+                    if !delete_file {
                         continue;
                     }
                     let dir = Path::new(&t.save_dir);
@@ -1219,7 +1239,19 @@ impl Manager {
     }
 
     pub fn clear_finished(self: &Arc<Self>) {
-        self.tasks.lock().retain(|t| t.status != Status::Completed);
+        let completed: Vec<_> = {
+            let mut tasks = self.tasks.lock();
+            let sources = tasks
+                .iter()
+                .filter(|t| t.status == Status::Completed)
+                .filter_map(|t| t.torrent.clone())
+                .collect();
+            tasks.retain(|t| t.status != Status::Completed);
+            sources
+        };
+        for source in completed {
+            crate::torrent_output::cleanup(&self.data_dir, &source);
+        }
         self.persist();
         self.emit_tasks();
     }
@@ -1229,14 +1261,31 @@ impl Manager {
         if self.active.lock().contains_key(id) {
             return;
         }
+        let mut old_source = None;
         {
             let mut tasks = self.tasks.lock();
-            if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
+            if let Some(index) = tasks.iter().position(|t| t.id == id) {
+                let task = &tasks[index];
+                let bt_name = task.torrent.as_ref().map(|_| {
+                    util::unique_name(Path::new(&task.save_dir), &task.file_name, |name| {
+                        tasks.iter().any(|other| {
+                            other.id != id
+                                && other.save_dir == task.save_dir
+                                && other.name_locked
+                                && other.file_name == name
+                        })
+                    })
+                });
+                let t = &mut tasks[index];
                 let dir = Path::new(&t.save_dir);
-                if t.torrent.is_some() {
-                    // Keep previous content and use a fresh folder for an explicit restart.
-                    t.file_name = util::unique_name(dir, &t.file_name, |_| false);
-                    t.name_locked = true;
+                if let Some(name) = bt_name {
+                    // Keep previous content and reserve a new path for an explicit restart.
+                    t.file_name = name;
+                    // Preserve unresolved magnet naming until metadata supplies a real filename.
+                    t.name_locked =
+                        t.name_locked || !t.torrent.as_ref().unwrap().metainfo.is_empty();
+                    old_source = t.torrent.clone();
+                    t.torrent.as_mut().unwrap().output_id = Some(uuid::Uuid::new_v4().to_string());
                 }
                 let _ = std::fs::remove_file(dir.join(format!("{}.part", t.file_name)));
                 if t.torrent.is_none()
@@ -1256,6 +1305,9 @@ impl Manager {
                 t.error = None;
                 t.status = Status::Waiting;
             }
+        }
+        if let Some(source) = old_source {
+            crate::torrent_output::cleanup(&self.data_dir, &source);
         }
         self.schedule();
     }

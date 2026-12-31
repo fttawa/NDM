@@ -132,9 +132,18 @@ pub fn inspect_for(data: &[u8], version: u8) -> Result<(Source, String, u64), St
     for file in &info.files {
         torrent::validate_relative(std::path::Path::new(file))?;
     }
+    let name = crate::util::sanitize(if info.files.len() == 1 {
+        std::path::Path::new(&info.files[0])
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&info.name)
+    } else {
+        &info.name
+    });
     Ok((
         Source {
             info_hash: info.info_hash,
+            output_id: None,
             metainfo: data.to_vec(),
             files: info.files,
             version: info.version,
@@ -144,7 +153,7 @@ pub fn inspect_for(data: &[u8], version: u8) -> Result<(Source, String, u64), St
             piece_length: info.piece_length,
             piece_count: info.piece_count,
         },
-        crate::util::sanitize(&info.name),
+        name,
         info.total,
     ))
 }
@@ -159,14 +168,52 @@ async fn send(
 }
 
 pub async fn run(mgr: &Arc<Manager>, id: &str, rt: &Arc<ActiveRt>) -> Result<(), DlError> {
-    let task = mgr.task(id).ok_or(DlError::Cancelled)?;
+    let mut task = mgr.task(id).ok_or(DlError::Cancelled)?;
+    if !task.name_locked {
+        if let Some(source) = task
+            .torrent
+            .as_ref()
+            .filter(|s| s.output_id.is_some() && !s.metainfo.is_empty())
+        {
+            let (_, name, _) =
+                inspect_for(&source.metainfo, source.version).map_err(DlError::Other)?;
+            task.file_name = mgr.reserve_task_name(id, &task.save_dir, &name);
+            mgr.persist();
+        }
+    }
     let source = task
         .torrent
         .as_ref()
         .ok_or_else(|| DlError::Other("缺少 BT 元数据".into()))?;
     torrent::validate_source(source, &task.url).map_err(DlError::Other)?;
-    let directory = PathBuf::from(&task.save_dir).join(&task.file_name);
-    torrent::prepare_output(&directory, &source.info_hash).map_err(DlError::Other)?;
+    let metadata_only = source.output_id.is_some() && source.metainfo.is_empty();
+    let owned = if source.output_id.is_some() && !metadata_only {
+        std::fs::create_dir_all(&task.save_dir).map_err(DlError::from)?;
+        Some(crate::torrent_output::Output::for_task(&task).map_err(DlError::Other)?)
+    } else {
+        None
+    };
+    let (directory, owned_config) = if let Some(output) = &owned {
+        let marker = output
+            .prepare(
+                &mgr.data_dir,
+                source.output_id.as_ref().unwrap(),
+                &task.file_name,
+            )
+            .map_err(DlError::Other)?;
+        (
+            output.directory.clone(),
+            serde_json::json!({"marker":marker,"files":output.files}),
+        )
+    } else {
+        let directory = if let Some(output_id) = &source.output_id {
+            crate::torrent_output::metadata_dir(&mgr.data_dir, output_id).map_err(DlError::Other)?
+        } else {
+            PathBuf::from(&task.save_dir).join(&task.file_name)
+        };
+        torrent::prepare_output(&directory, &source.info_hash).map_err(DlError::Other)?;
+        (directory, serde_json::Value::Null)
+    };
     let mut child = tokio::process::Command::from(command(Some(&mgr.app)).map_err(DlError::Other)?)
         .kill_on_drop(true)
         .spawn()
@@ -176,8 +223,12 @@ pub async fn run(mgr: &Arc<Manager>, id: &str, rt: &Arc<ActiveRt>) -> Result<(),
     rt.single.store(task.downloaded, Ordering::Release);
     let mut limit = mgr.torrent_engine.limit();
     let mut bt = mgr.settings().bt;
+    // Isolated debug integration tests can keep every listener on loopback.
+    let local_test = cfg!(debug_assertions)
+        && std::env::var_os("NDM_DATA_DIR").is_some()
+        && std::env::var("NDM_BT_LOCAL_TEST").as_deref() == Ok("1");
     let config = serde_json::json!({"type":"run", "url":task.url,"metainfo":STANDARD.encode(&source.metainfo),
-        "directory":directory,"hash":source.info_hash,"version":source.version,"limit":limit,"bt":bt});
+        "directory":directory,"ownedOutput":owned_config,"hash":source.info_hash,"version":source.version,"limit":limit,"bt":bt,"localTest":local_test});
     send(&mut stdin, config).await?;
     let mut stopping = false;
     let mut reconnect = false;
@@ -216,12 +267,31 @@ pub async fn run(mgr: &Arc<Manager>, id: &str, rt: &Arc<ActiveRt>) -> Result<(),
                 match event["type"].as_str() {
                     Some("metadata") => {
                         let data = match STANDARD.decode(event["metainfo"].as_str().unwrap_or("")) { Ok(data) if data.len() <= torrent::MAX_META => data, _ => break Err(DlError::Other("BT 元数据无效".into())) };
-                        let (new_source, _, total) = match inspect_for(&data, source.version) { Ok(info) => info, Err(e) => break Err(DlError::Other(e)) };
+                        let (mut new_source, name, total) = match inspect_for(&data, source.version) { Ok(info) => info, Err(e) => break Err(DlError::Other(e)) };
                         if new_source.info_hash != source.info_hash || new_source.version != source.version { break Err(DlError::Other("BT 元数据哈希不匹配".into())); }
-                        if let Err(e) = torrent::validate_output(&directory, &new_source.files) { break Err(DlError::Other(e)); }
+                        new_source.output_id.clone_from(&source.output_id);
+                        let validation = if let Some(output) = &owned {
+                            output.validate()
+                        } else {
+                            torrent::validate_output(&directory, &new_source.files)
+                        };
+                        if let Err(e) = validation { break Err(DlError::Other(e)); }
+                        if metadata_only && !stopping && mgr.task(id).is_some_and(|t| !t.name_locked) {
+                            mgr.reserve_task_name(id, &task.save_dir, &name);
+                        }
                         mgr.update_task(id, |task| { task.torrent = Some(new_source); task.total = Some(total); task.resumable = true; });
                         mgr.persist(); mgr.emit_tasks();
-                        if !stopping { if let Err(e) = send(&mut stdin, serde_json::json!({"type":"start"})).await { break Err(e); } }
+                        if !stopping {
+                            // Metadata-only discovery stays in the app data directory. Restart with
+                            // verified filenames before the helper may open any user content.
+                            let command = if metadata_only {
+                                reconnect = true;
+                                stopping = true;
+                                stop_deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+                                "stop"
+                            } else { "start" };
+                            if let Err(e) = send(&mut stdin, serde_json::json!({"type":command})).await { break Err(e); }
+                        }
                     }
                     Some("progress") => {
                         if let Some(details) = event.get("details") {

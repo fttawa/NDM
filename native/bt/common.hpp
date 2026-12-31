@@ -138,14 +138,37 @@ inline void reject_link(fs::path const& path) {
             throw std::runtime_error("Cannot inspect torrent output path");
     } else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) throw std::runtime_error("Torrent output contains a link or junction");
 }
-inline void safe_output(fs::path const& root, json const& details, std::string const& hash) {
-    reject_link(root); reject_link(root / L".ndm-torrent");
-    std::ifstream marker(root / L".ndm-torrent", std::ios::binary);
-    std::string saved(65, '\0'); marker.read(saved.data(), 65); saved.resize(static_cast<std::size_t>(marker.gcount()));
-    if (saved != hash) throw std::runtime_error("Torrent directory ownership mismatch");
-    for (auto const& file : details["files"]) {
+inline void safe_output(fs::path const& root, json const& details, std::string const& hash, json const& owned = nullptr) {
+    reject_link(root);
+    if (owned.is_null()) {
+        reject_link(root / L".ndm-torrent");
+        std::ifstream marker(root / L".ndm-torrent", std::ios::binary);
+        std::string saved(65, '\0'); marker.read(saved.data(), 65); saved.resize(static_cast<std::size_t>(marker.gcount()));
+        if (saved != hash) throw std::runtime_error("Torrent directory ownership mismatch");
+    } else {
+        auto marker_path = fs::u8path(owned.at("marker").get<std::string>());
+        reject_link(marker_path);
+        std::ifstream marker(marker_path, std::ios::binary);
+        if (!marker) throw std::runtime_error("Cannot read torrent ownership record");
+        std::string bytes(max_meta + 1, '\0');
+        marker.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<std::size_t>(marker.gcount()));
+        if (bytes.size() > max_meta) throw std::runtime_error("Torrent ownership record exceeds size limit");
+        auto saved = json::parse(bytes);
+        if (saved.at("hash") != hash || saved.at("directory") != root.u8string()
+            || saved.at("files") != owned.at("files") || owned.at("files").size() != details["files"].size())
+            throw std::runtime_error("Torrent output ownership mismatch");
+    }
+    auto const& files = owned.is_null() ? details["files"] : owned.at("files");
+    std::set<std::wstring> names;
+    for (auto const& file : files) {
+        auto name = file.get<std::string>();
+        validate_path(name);
+        auto wide = fs::u8path(name).wstring();
+        if (!wide.empty()) CharLowerBuffW(wide.data(), static_cast<DWORD>(wide.size()));
+        if (!names.insert(wide).second) throw std::runtime_error("Duplicate torrent output paths");
         auto path = root;
-        for (auto const& part : fs::u8path(file.get<std::string>())) { path /= part; reject_link(path); }
+        for (auto const& part : fs::u8path(name)) { path /= part; reject_link(path); }
     }
 }
 inline lt::settings_pack settings(bool local) {
