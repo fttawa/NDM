@@ -2,10 +2,19 @@ import { useEffect, useState } from "react";
 import { Download, FolderOpen, Pencil, Plus, RefreshCw, RotateCcw, Rss, Trash2, X } from "lucide-react";
 import { api, pickDirectory, type RssFeed, type RssItem } from "../lib/api";
 import { ago, bytes, dateTime } from "../lib/format";
-import { deleteSubscription, pendingSelection, remainingSelection } from "../lib/rss";
+import {
+  deleteSubscription,
+  filterItems,
+  pendingSelection,
+  readItemFilter,
+  remainingSelection,
+  saveItemFilter,
+  selectedVisibleKeys,
+  type RssItemFilter,
+} from "../lib/rss";
 import { useStore } from "../store";
 import { Modal } from "./Modals";
-import { Switch } from "./ui";
+import { Segmented, Switch } from "./ui";
 
 const blank: RssFeed = { id: "", name: "", url: "", saveDir: "", enabled: true, autoDownload: false, include: "", exclude: "", regex: false, interval: 30, lastChecked: null, lastError: null };
 
@@ -13,7 +22,12 @@ export function RssView() {
   const [feeds, setFeeds] = useState<RssFeed[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const [editing, setEditing] = useState<RssFeed | null>(null);
+  const [filter, setFilter] = useState<RssItemFilter>(() => readItemFilter());
   const [now, setNow] = useState(Date.now());
+  const changeFilter = (next: RssItemFilter) => {
+    setFilter(next);
+    saveItemFilter(next);
+  };
 
   useEffect(() => {
     api.rssFeeds().then(setFeeds).catch(() => {});
@@ -36,14 +50,14 @@ export function RssView() {
           <span className={`small ${f.lastError ? "err" : "muted"}`}>{f.lastError ? "刷新失败" : !f.enabled ? "已停用" : f.autoDownload ? "自动下载" : "仅浏览"}</span>
         </button>)}
       </nav>
-      <FeedItems key={`${feed.id}|${feed.url}`} feed={feed} now={now} edit={() => setEditing({ ...feed })} />
+      <FeedItems key={`${feed.id}|${feed.url}`} feed={feed} now={now} filter={filter} onFilterChange={changeFilter} edit={() => setEditing({ ...feed })} />
     </div>}
     <FeedEditor feed={editing} onClose={() => setEditing(null)} onSaved={(f) => { setEditing(null); setCurrent(f.id); }} />
   </div>;
 }
 
 // 每个订阅有自己的加载与勾选状态。切换订阅时，旧请求的结果不会覆盖新列表。
-function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () => void }) {
+function FeedItems({ feed, now, filter, onFilterChange, edit }: { feed: RssFeed; now: number; filter: RssItemFilter; onFilterChange: (next: RssItemFilter) => void; edit: () => void }) {
   const toast = useStore((s) => s.showToast);
   const [items, setItems] = useState<RssItem[] | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -103,7 +117,10 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
     catch (e) { toast(String(e)); }
     finally { setAction(null); }
   };
-  const pending = pendingSelection(items ?? [], checked);
+  const matchedCount = (items ?? []).filter((i) => i.matched).length;
+  const visibleItems = filterItems(items ?? [], filter);
+  const pending = pendingSelection(visibleItems, checked);
+  const selectedKeys = selectedVisibleKeys(visibleItems, checked);
 
   return <section className="tile glass rss-items">
         <div className="rss-head">
@@ -118,10 +135,17 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
         {items === null ? <p className="muted small">加载中…</p> : !items.length ? <p className="muted small">没有条目</p> : <>
           <div className="rss-bar">
             <label className="check-row"><input type="checkbox" disabled={busy || pending.disabled} checked={pending.allChecked} onChange={() => setChecked(pending.toggle())} /><span>全选未添加</span></label>
-            <span className="muted small">{items.length} 个条目 · {items.filter((i) => i.matched).length} 个符合规则</span>
-            <button className="btn primary" disabled={busy || !checked.size} onClick={() => void download([...checked])}><Download size={15} /> 下载选中{checked.size ? `（${checked.size}）` : ""}</button>
+            <Segmented
+              value={filter}
+              onChange={onFilterChange}
+              options={[
+                { value: "all", label: "全部", count: items.length },
+                { value: "matched", label: "仅看匹配", count: matchedCount },
+              ]}
+            />
+            <button className="btn primary" disabled={busy || !selectedKeys.length} onClick={() => void download(selectedKeys)}><Download size={15} /> 下载选中{selectedKeys.length ? `（${selectedKeys.length}）` : ""}</button>
           </div>
-          <ul className="rss-list">{items.map((i) => <li key={i.key} className={i.downloaded ? "done" : ""}>
+          {!visibleItems.length ? <p className="muted small">没有符合规则的条目</p> : <ul className="rss-list">{visibleItems.map((i) => <li key={i.key} className={i.downloaded ? "done" : ""}>
             <input type="checkbox" aria-label={i.title} disabled={busy || !i.link} checked={checked.has(i.key)} onChange={() => { const next = new Set(checked); if (next.has(i.key)) next.delete(i.key); else next.add(i.key); setChecked(next); }} />
             <div className="rss-item-main">
               {i.page ? <a className="ellipsis" href={i.page} onClick={(e) => { e.preventDefault(); void api.openUrl(i.page!); }}>{i.title}</a> : <span className="ellipsis">{i.title}</span>}
@@ -129,7 +153,7 @@ function FeedItems({ feed, now, edit }: { feed: RssFeed; now: number; edit: () =
               {failures.has(i.key) && <span className="err small" role="alert">{failures.get(i.key)}</span>}
             </div>
             {i.downloaded && i.link ? <button className="btn glass rss-retry" aria-label={`重新下载 ${i.title}`} disabled={busy} onClick={() => void download([i.key])}><RotateCcw size={14} /> 重新下载</button> : i.matched && feed.autoDownload && feed.enabled ? <span className="rss-tag accent">符合规则</span> : null}
-          </li>)}</ul>
+          </li>)}</ul>}
         </>}
   </section>;
 }
