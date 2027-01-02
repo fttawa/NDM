@@ -152,6 +152,8 @@ pub struct Settings {
     pub connections: u32,
     /// KB/s，0 表示不限速
     pub speed_limit: u64,
+    /// 速度、下载量与百分比数字的刷新间隔，单位为毫秒。
+    pub progress_refresh_ms: u32,
     pub user_agent: String,
     pub notify: bool,
     pub clipboard_watch: bool,
@@ -187,6 +189,7 @@ impl Default for Settings {
             max_concurrent: 3,
             connections: 8,
             speed_limit: 0,
+            progress_refresh_ms: 500,
             user_agent: String::new(),
             notify: true,
             clipboard_watch: true,
@@ -203,6 +206,14 @@ impl Default for Settings {
             bt: Default::default(),
             auto_update: true,
             update_mirrors: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn normalize_progress_refresh(&mut self) {
+        if ![500, 1000, 2000].contains(&self.progress_refresh_ms) {
+            self.progress_refresh_ms = 500;
         }
     }
 }
@@ -277,6 +288,7 @@ mod settings_tests {
         .unwrap();
         assert!(!settings.capture_on_top);
         assert!(!settings.download_window.enabled);
+        assert_eq!(settings.progress_refresh_ms, 500);
         assert_eq!(settings.task_view.layout, "cards");
         assert!(settings.task_view.show_percentage);
         assert!(settings.task_view.validate().is_ok());
@@ -284,5 +296,26 @@ mod settings_tests {
         let mut view = settings.task_view;
         view.group = "unknown".into();
         assert!(view.validate().is_err());
+    }
+
+    #[test]
+    fn progress_refresh_is_normalized_and_round_trips() {
+        for interval in [0, 1, 250, 500, 1000, 2000, u32::MAX] {
+            let mut settings = Settings {
+                progress_refresh_ms: interval,
+                ..Default::default()
+            };
+            settings.normalize_progress_refresh();
+            let expected = if [500, 1000, 2000].contains(&interval) {
+                interval
+            } else {
+                500
+            };
+            assert_eq!(settings.progress_refresh_ms, expected);
+            let json = serde_json::to_value(&settings).unwrap();
+            assert_eq!(json["progressRefreshMs"], expected);
+            let restored: Settings = serde_json::from_value(json).unwrap();
+            assert_eq!(restored.progress_refresh_ms, expected);
+        }
     }
 }

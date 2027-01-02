@@ -9,6 +9,7 @@ import "@fontsource/roboto/latin-500.css";
 import "@fontsource/roboto/latin-700.css";
 import "./theme-md3.css";
 import { installRipple } from "./lib/ripple";
+import { ProgressRefreshProvider } from "./components/ProgressNumber";
 
 installRipple();
 
@@ -20,6 +21,8 @@ document.documentElement.dataset.env = "__TAURI_INTERNALS__" in window ? "app" :
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     {/* #capture/<id>：下载确认小卡片窗口；其余为主窗口 */}
-    {captureId ? <CaptureCard id={captureId} /> : batchId ? <BatchCard id={batchId} /> : <App />}
+    <ProgressRefreshProvider>
+      {captureId ? <CaptureCard id={captureId} /> : batchId ? <BatchCard id={batchId} /> : <App />}
+    </ProgressRefreshProvider>
   </React.StrictMode>,
 );

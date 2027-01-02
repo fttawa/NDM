@@ -1,6 +1,7 @@
 import { ArrowDownToLine, ChevronRight, CircleCheck, ClipboardPaste, FolderOpen, Gauge, HardDrive, Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatedNumber, useTween } from "./Animated";
+import { useTween } from "./Animated";
+import { ProgressNumber } from "./ProgressNumber";
 import { api, readClipboard, type DiskInfo } from "../lib/api";
 import { FileIcon } from "./TaskCard";
 import { ago, bytes, eta, extractUrls, percent, speed, speedParts } from "../lib/format";
@@ -154,8 +155,8 @@ function StatsBento() {
           {settings && settings.speedLimit > 0 && <span className="pill">限速 {bytes(settings.speedLimit * 1024)}/s</span>}
         </div>
         <div className="speed-big">
-          <AnimatedNumber className="num" mode="smooth" value={stats.speed} format={(n) => speedParts(n)[0]} />
-          <AnimatedNumber className="unit" mode="smooth" value={stats.speed} format={(n) => speedParts(n)[1]} />
+          <ProgressNumber className="num" value={stats.speed} format={(n) => speedParts(n)[0]} live={stats.active > 0} />
+          <ProgressNumber className="unit" value={stats.speed} format={(n) => speedParts(n)[1]} live={stats.active > 0} />
         </div>
         <div className="speed-sub">
           峰值 {bytes(peak)}/s · {stats.conns} 个活动连接
@@ -254,8 +255,8 @@ function HomeLists() {
                     <span className="muted">排队中</span>
                   ) : (
                     <>
-                      <b>{speed(t.speed)}</b>
-                      <span className="muted">{t.total ? `${pct.toFixed(0)}% · ${eta(t.total - t.downloaded, t.speed)}` : bytes(t.downloaded)}</span>
+                      <b><ProgressNumber value={t.speed} format={speed} live={t.status === "active"} /></b>
+                      <span className="muted">{t.total ? <><ProgressNumber value={pct} format={(n) => `${n.toFixed(0)}%`} live={t.status === "active"} /> · {eta(t.total - t.downloaded, t.speed)}</> : <ProgressNumber value={t.downloaded} format={bytes} live={t.status === "active"} />}</span>
                     </>
                   )}
                 </div>

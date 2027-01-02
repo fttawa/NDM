@@ -119,6 +119,7 @@ impl Manager {
         }
         settings.max_concurrent = settings.max_concurrent.clamp(1, 16);
         settings.connections = settings.connections.clamp(1, 32);
+        settings.normalize_progress_refresh();
         settings.bt.validate()?;
         settings.task_view.validate()?;
         settings.download_window.validate()?;
@@ -470,6 +471,7 @@ impl Manager {
         }
         bundle.settings.max_concurrent = bundle.settings.max_concurrent.clamp(1, 16);
         bundle.settings.connections = bundle.settings.connections.clamp(1, 32);
+        bundle.settings.normalize_progress_refresh();
         bundle.settings.bt.validate()?;
         bundle.settings.task_view.validate()?;
         bundle.settings.download_window.validate()?;
@@ -633,6 +635,7 @@ impl Manager {
         let guard = self.persist_lock.lock();
         s.max_concurrent = s.max_concurrent.clamp(1, 16);
         s.connections = s.connections.clamp(1, 32);
+        s.normalize_progress_refresh();
         s.bt.validate()?;
         s.task_view.validate()?;
         s.download_window.validate()?;

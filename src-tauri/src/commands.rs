@@ -164,6 +164,7 @@ pub fn import_data(
         bridge.stop();
     }
     refresh_glass(&app);
+    let _ = app.emit("ndm://settings", m.settings());
     Ok(backup)
 }
 

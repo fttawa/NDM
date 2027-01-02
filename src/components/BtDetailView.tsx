@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import { StatusChip } from "./TaskCard";
 import { TaskSchedule } from "./ScheduleView";
 import { useSlidingIndicator } from "./Animated";
+import { ProgressNumber } from "./ProgressNumber";
 
 const phases: Record<BtRuntime["phase"], string> = { metadata: "正在获取种子元数据", checking: "正在校验已有分片", preparing: "正在准备文件", downloading: "正在下载" };
 const trackerStates = { working: "已响应", announcing: "连接中", waiting: "等待公告", error: "连接失败" };
@@ -60,15 +61,15 @@ export function BtDetailView() {
     {task.error && <p className="err" role="alert">{task.error}</p>}
     {error && <p className="err" role="alert">详情更新失败：{error}</p>}
     <section className="tile glass bt-progress">
-      <div className="dp-top"><b className="dp-pct">{pct.toFixed(1)}%</b><span className="muted">{bytes(completed ? task.total ?? task.downloaded : task.downloaded)} / {bytes(task.total)}</span></div>
+      <div className="dp-top"><b className="dp-pct"><ProgressNumber value={pct} format={(n) => `${n.toFixed(1)}%`} live={active} /></b><span className="muted"><ProgressNumber value={completed ? task.total ?? task.downloaded : task.downloaded} format={bytes} live={active} /> / {bytes(task.total)}</span></div>
       <div className="bt-progress-track" role="progressbar" aria-label="BT 下载进度" aria-valuenow={task.total == null ? undefined : pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></div>
       <div className="bt-sub muted small"><span>{active && task.total ? `预计剩余 ${eta(task.total - task.downloaded, task.speed)}` : total ? `${total} 个文件` : "等待种子元数据"}</span><span>{live ? `已取得 ${live.pieces} / ${live.totalPieces} 个分片` : source.pieceCount ? `${source.pieceCount} 个分片 · 每片 ${bytes(source.pieceLength ?? 0)}` : ""}</span></div>
     </section>
     <nav ref={tabsRef} className="settings-tabs" aria-label="BT 任务详情分类">{([['overview','概览'],['files',`文件（${total}）`],['trackers',`Tracker（${trackers.length}）`]] as const).map(([key,label]) => <button key={key} className={`chip-btn ${tab === key ? "active" : ""}`} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}</nav>
     {tab === "overview" && <>
       <section className="bt-metrics">
-        <div className="tile glass"><span className="muted small">下载速度</span><b>{active ? speed(task.speed) : "--"}</b></div>
-        <div className="tile glass"><span className="muted small">上传速度</span><b>{live ? speed(live.uploadSpeed) : "--"}</b><span className="muted small">{live ? `本次上传 ${bytes(live.uploaded)}` : "完成后停止做种"}</span></div>
+        <div className="tile glass"><span className="muted small">下载速度</span><b>{active ? <ProgressNumber value={task.speed} format={speed} /> : "--"}</b></div>
+        <div className="tile glass"><span className="muted small">上传速度</span><b>{live ? <ProgressNumber value={live.uploadSpeed} format={speed} /> : "--"}</b><span className="muted small">{live ? <>本次上传 <ProgressNumber value={live.uploaded} format={bytes} /></> : "完成后停止做种"}</span></div>
         <div className="tile glass"><span className="muted small">已连接 Peer</span><b>{live ? `${live.peers} / ${live.maxPeers}` : active ? "连接中" : "--"}</b><span className="muted small">{live ? `其中 ${live.seeds} 个种子 Peer` : "实时连接数"}</span></div>
         <div className="tile glass"><span className="muted small">DHT 节点</span><b>{live ? live.dht ? live.dhtNodes : "已关闭" : "--"}</b><span className="muted small">{priv ? "私有种子禁用 DHT / PEX" : live ? `PEX ${live.pex ? "已开启" : "已关闭"}` : "下载时显示实时节点数"}</span></div>
       </section>
@@ -85,7 +86,7 @@ export function BtDetailView() {
       <p className="muted small">{total ? `${source.outputId ? "以下为种子中的原始文件名，实际保存位置见概览。单文件资源直接保存，多文件资源保留目录结构。" : "下载种子内的全部文件，沿用创建任务时的目录。"}暂停或重启后，继续下载时重新校验。` : "获取元数据后显示文件列表。"}</p>
       {source.files.slice(page * 100, (page + 1) * 100).map((file, i) => {
         const index = page * 100 + i, size = source.fileSizes?.[index], done = completed ? size : live?.fileProgress[index];
-        return <div className="bt-file-row" key={file}><div className="bt-file-name mono">{file}</div><div className="bt-file-meta muted small"><span>{size == null ? "大小待解析" : bytes(size)}</span><span>{done == null ? "待校验" : `${bytes(done)} · ${size ? Math.min(100, done / size * 100).toFixed(1) : "100"}%`}</span></div></div>;
+        return <div className="bt-file-row" key={file}><div className="bt-file-name mono">{file}</div><div className="bt-file-meta muted small"><span>{size == null ? "大小待解析" : bytes(size)}</span><span>{done == null ? "待校验" : <ProgressNumber value={done} format={(n) => `${bytes(n)} · ${size ? Math.min(100, n / size * 100).toFixed(1) : "100"}%`} live={active} />}</span></div></div>;
       })}
       {pageCount > 1 && <div className="bt-pagination"><button className="btn glass" disabled={page === 0} onClick={() => setFilePage(page - 1)}>上一页</button><span className="muted small">{page + 1} / {pageCount}</span><button className="btn glass" disabled={page + 1 >= pageCount} onClick={() => setFilePage(page + 1)}>下一页</button></div>}
     </section>}

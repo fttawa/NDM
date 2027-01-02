@@ -54,6 +54,7 @@ export interface Settings {
   maxConcurrent: number;
   connections: number;
   speedLimit: number;
+  progressRefreshMs: number;
   userAgent: string;
   notify: boolean;
   clipboardWatch: boolean;
@@ -445,6 +446,7 @@ function createMock(): Backend {
     maxConcurrent: 3,
     connections: 8,
     speedLimit: 0,
+    progressRefreshMs: 500,
     userAgent: "",
     autoUpdate: true,
     updateMirrors: true,

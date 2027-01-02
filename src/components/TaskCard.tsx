@@ -18,7 +18,7 @@ import { memo, useEffect, useRef } from "react";
 import { api, type Segment, type Status, type Task } from "../lib/api";
 import { bytes, dateTime, eta, percent, speed } from "../lib/format";
 import { useStore } from "../store";
-import { AnimatedNumber } from "./Animated";
+import { ProgressNumber } from "./ProgressNumber";
 import { IconButton } from "./ui";
 
 const KINDS: { ext: string[]; icon: typeof File; color: string; label: string }[] = [
@@ -191,8 +191,8 @@ function TaskCardInner({ task, compact = false }: { task: Task; compact?: boolea
               bytes(task.total)
             ) : (
               <>
-                <AnimatedNumber value={task.downloaded} format={bytes} /> / {bytes(task.total)}
-                {showPercentage && task.total ? <AnimatedNumber className="pct" value={pct} format={fmtPct} /> : null}
+                <ProgressNumber value={task.downloaded} format={bytes} live={task.status === "active"} /> / {bytes(task.total)}
+                {showPercentage && task.total ? <ProgressNumber className="pct" value={pct} format={fmtPct} live={task.status === "active"} /> : null}
               </>
             )}
           </div>
@@ -207,7 +207,7 @@ function TaskCardInner({ task, compact = false }: { task: Task; compact?: boolea
         <div className="meta">
           {task.status === "active" && (
             <>
-              <AnimatedNumber className="speed" mode="smooth" value={task.speed} format={speed} />
+              <ProgressNumber className="speed" value={task.speed} format={speed} />
               <span>剩余 {eta(remaining, task.speed)}</span>
               <span>
                 {task.activeConns} {task.torrent ? "Peer" : "连接"}{task.boost > 0 && <span className="boost">超频 +{task.boost}</span>}

@@ -2,7 +2,7 @@ import { ExternalLink, FolderOpen, Pause, Play, RotateCw, X } from "lucide-react
 import { useEffect, useState } from "react";
 import { api, type Task } from "../lib/api";
 import { bytes, eta, percent, speed } from "../lib/format";
-import { AnimatedNumber } from "./Animated";
+import { ProgressNumber } from "./ProgressNumber";
 import { FileIcon, SegmentBar, StatusChip } from "./TaskCard";
 import { Switch } from "./ui";
 import { CaptureControls } from "./CaptureControls";
@@ -89,9 +89,9 @@ export function CaptureProgress({ initial, onClose }: { initial: Task; onClose: 
 
         <div className="cp-main">
           <div className="cp-top">
-            <AnimatedNumber className="cp-pct" value={pct} format={fmtPct} />
+            <ProgressNumber className="cp-pct" value={pct} format={fmtPct} live={task.status === "active"} />
             <span className="muted">
-              <AnimatedNumber value={done ? task.total ?? 0 : task.downloaded} format={bytes} /> / {bytes(task.total)}
+              <ProgressNumber value={done ? task.total ?? 0 : task.downloaded} format={bytes} live={task.status === "active"} /> / {bytes(task.total)}
             </span>
           </div>
           {!done && <SegmentBar task={task} tall />}
@@ -100,7 +100,7 @@ export function CaptureProgress({ initial, onClose }: { initial: Task; onClose: 
         <div className="cp-stats">
           <div>
             <span>速度</span>
-            <b>{task.status === "active" ? <AnimatedNumber mode="smooth" value={task.speed} format={speed} /> : "--"}</b>
+            <b>{task.status === "active" ? <ProgressNumber value={task.speed} format={speed} /> : "--"}</b>
           </div>
           <div>
             <span>剩余时间</span>

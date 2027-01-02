@@ -2,7 +2,8 @@ import { ArrowDownToLine, House, Minus, Plus, Rss, Settings2, Square, X } from "
 import { windowAction } from "../lib/api";
 import { speed } from "../lib/format";
 import { useStore } from "../store";
-import { AnimatedNumber, useLatest } from "./Animated";
+import { useLatest } from "./Animated";
+import { ProgressNumber } from "./ProgressNumber";
 
 export function TitleBar() {
   const total = useStore((s) => s.tasks.reduce((a, t) => a + (t.status === "active" ? t.speed : 0), 0));
@@ -11,7 +12,7 @@ export function TitleBar() {
       <div className="tb-speed" data-tauri-drag-region>
         {total > 0 && (
           <span className="tb-speed-val">
-            <ArrowDownToLine size={13} /> <AnimatedNumber mode="smooth" value={total} format={speed} />
+            <ArrowDownToLine size={13} /> <ProgressNumber value={total} format={speed} />
           </span>
         )}
       </div>

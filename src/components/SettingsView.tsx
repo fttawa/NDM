@@ -19,6 +19,7 @@ import { Aria2Settings } from "./Aria2Settings";
 import { ReleaseNotes } from "./ReleaseNotes";
 import { updateBusy, updateLabels, useUpdateStatus } from "./UpdateNotice";
 import { bytes, dateTime } from "../lib/format";
+import { ProgressNumber } from "./ProgressNumber";
 
 const settingLabels: Record<keyof Settings, string> = {
   downloadDir: "默认下载目录", maxConcurrent: "同时下载任务数", connections: "每任务连接数",
@@ -28,6 +29,7 @@ const settingLabels: Record<keyof Settings, string> = {
   bt: "BT 下载配置",
   autoUpdate: "自动更新", updateMirrors: "更新镜像回退",
   captureOnTop: "下载小窗置顶", taskView: "下载列表视图", downloadWindow: "允许下载时段",
+  progressRefreshMs: "进度数字刷新间隔",
 };
 
 function Tile({ icon, title, desc, className = "", children }: { icon: React.ReactNode; title: string; desc?: string; className?: string; children: React.ReactNode }) {
@@ -138,6 +140,19 @@ export function SettingsView() {
               ]}
             />
           </div>
+          <div className="set-row">
+            <span>进度数字刷新</span>
+            <Segmented
+              value={String(settings.progressRefreshMs ?? 500)}
+              onChange={(value) => set("progressRefreshMs", Number(value))}
+              options={[
+                { value: "500", label: "0.5 秒" },
+                { value: "1000", label: "1 秒" },
+                { value: "2000", label: "2 秒" },
+              ]}
+            />
+          </div>
+          <p className="muted small">控制速度、已下载大小和百分比数字的刷新间隔，主窗口与下载小窗同步生效。默认 0.5 秒，进度条仍保持平滑。</p>
           <div className="set-row">
             <span>窗口材质</span>
             <Segmented
@@ -405,7 +420,7 @@ export function SettingsView() {
           {updateError && <p role="alert" className="err">{updateError}</p>}
           {update && <div>
             {update.error && update.error !== updateError && <p className="err" role="alert">{update.error}</p>}
-            {update.phase === "downloading" && <p className="muted small">v{update.version} · {update.source} · {bytes(update.downloaded)} / {bytes(update.total)}</p>}
+            {update.phase === "downloading" && <p className="muted small">v{update.version} · {update.source} · <ProgressNumber value={update.downloaded} format={bytes} /> / {bytes(update.total)}</p>}
             {update.notes && <details className="update-notes"><summary>v{update.version} 更新说明</summary><ReleaseNotes text={update.notes} /></details>}
           </div>}
           <div className="set-row">

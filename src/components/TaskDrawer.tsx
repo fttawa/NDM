@@ -3,7 +3,8 @@ import { api, writeClipboard } from "../lib/api";
 import { bytes, dateTime, eta, percent, speed } from "../lib/format";
 import { useStore } from "../store";
 import { useRef } from "react";
-import { AnimatedNumber, useLatest } from "./Animated";
+import { useLatest } from "./Animated";
+import { ProgressNumber } from "./ProgressNumber";
 import { FileIcon, SegmentBar, StatusChip, fileKind } from "./TaskCard";
 import { TaskSchedule } from "./ScheduleView";
 
@@ -44,16 +45,16 @@ export function TaskDrawer() {
 
             <div className="drawer-progress tile glass">
               <div className="dp-top">
-                <AnimatedNumber className="dp-pct" value={pct} format={(n) => `${n.toFixed(1)}%`} />
+                <ProgressNumber className="dp-pct" value={pct} format={(n) => `${n.toFixed(1)}%`} live={task.status === "active"} />
                 <span className="muted">
-                  <AnimatedNumber value={task.status === "completed" ? task.total ?? 0 : task.downloaded} format={bytes} /> / {bytes(task.total)}
+                  <ProgressNumber value={task.status === "completed" ? task.total ?? 0 : task.downloaded} format={bytes} live={task.status === "active"} /> / {bytes(task.total)}
                 </span>
               </div>
               {task.status !== "completed" && <SegmentBar task={task} tall />}
               <div className="dp-meta">
                 <div>
                   <span className="muted">速度</span>
-                  <b>{task.status === "active" ? <AnimatedNumber mode="smooth" value={task.speed} format={speed} /> : "--"}</b>
+                  <b>{task.status === "active" ? <ProgressNumber value={task.speed} format={speed} /> : "--"}</b>
                 </div>
                 <div>
                   <span className="muted">剩余时间</span>
