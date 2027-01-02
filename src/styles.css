@@ -2293,6 +2293,7 @@ details:not(.download-more)[open]::details-content {
 .rss-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .rss-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .rss-bar .check-row { white-space: nowrap; }
+.rss-bar .segmented { flex: none; }
 .rss-bar .btn { margin-left: auto; }
 .rss-items .rss-retry { flex: none; height: 30px; padding: 0 10px; gap: 5px; font-size: 12px; }
 .rss-items .err { overflow-wrap: anywhere; }
